@@ -1,0 +1,10 @@
+[project]
+name = "crawler"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright[chromium]>=1.49.0",
+    "python-decouple>=3.8",
+]
