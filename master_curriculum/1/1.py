@@ -3,12 +3,12 @@ import os
 from pathlib import Path
 # sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(str(Path(__file__).parent.parent))  # noqa
-from log import log_conifg  # noqa
+from master_curriculum.log import log_config  # noqa
 
 print(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 print(Path(__file__).parent.parent)
 
-logger = log_conifg.setup_logging(__name__)
+logger = log_config.setup_logging(__name__)
 
 
 logger.debug('Debug message')
