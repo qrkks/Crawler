@@ -37,7 +37,7 @@ def run(playwright: Playwright) -> None:
     page = context.new_page()
     page.goto(config('url'))
 
-    # input('login and press enter')
+    # input('login and press enter to continue ...')
 
     courses = page.locator(
         '//a[contains(text(), "进入学习") and not(./ancestor::tr//td[contains(text(), "100%")])]')
@@ -54,8 +54,12 @@ def run(playwright: Playwright) -> None:
         for section in sections.all():
             row_locator = section.locator('xpath=ancestor::tr')
             logger.debug(f"Found section: {row_locator}")
-            logger.debug(f"Found section inner text: {row_locator.inner_text()}")
+            logger.debug(
+                f"Found section inner text: {row_locator.inner_text()}"
+            )
             time_locator = row_locator.locator('td.td003 a')
+            logger.debug(f"Found time locator: {time_locator}")
+            # logger.debug(f"Found time locator's inner text: {time_locator.inner_text()}")
             first_time = time_locator.nth(-2).inner_text()
             last_time = time_locator.nth(-1).inner_text()
             logger.debug(
@@ -71,7 +75,7 @@ def run(playwright: Playwright) -> None:
             time_difference_in_seconds = time_difference.total_seconds()
             logger.debug(
                 f"first time obj: {first_time_obj}, last time obj: {
-                    last_time_obj}, 时间差：{time_difference_in_seconds} 秒"
+                    last_time_obj}, 时间差：{time_difference}, 时间差的秒数：{time_difference_in_seconds} 秒"
             )
 
             if time_difference_in_seconds < 0:
@@ -81,7 +85,7 @@ def run(playwright: Playwright) -> None:
                 section.click()
             page1 = page1_info.value
             video_element = page1.wait_for_selector("video", state="visible")
-            logger.debug(f"Found video's ElementHandle: {video_element}")
+            logger.debug(f"Found video element: {video_element}")
 
             page1.evaluate("""
                 video => {
@@ -95,11 +99,11 @@ def run(playwright: Playwright) -> None:
             # page1.once("dialog", lambda dialog: dialog.dismiss())
             page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()
             time.sleep(random.uniform(3, 5))
-            page1.once("dialog", lambda dialog: dialog.dismiss())
+            page1.once("dialog", lambda dialog: dialog.accept())
             # page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()
             # page1.get_by_role("link", name="安全退出 如果您使用的不是IE").press("Enter")
             page1.close()
-            page1.once("dialog", lambda dialog: dialog.dismiss())
+            page1.once("dialog", lambda dialog: dialog.accept())
         page.go_back()
 
     input('end?')

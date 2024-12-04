@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 # sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(str(Path(__file__).parent.parent))  # noqa
-from master_curriculum.log import log_config  # noqa
+from _log import log_config  # noqa
 
 print(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 print(Path(__file__).parent.parent)
