@@ -1,3 +1,4 @@
+from datetime import datetime
 from playwright.sync_api import Playwright, sync_playwright
 import sys
 from pathlib import Path
@@ -36,16 +37,10 @@ def run(playwright: Playwright) -> None:
     page = context.new_page()
     page.goto(config('url'))
 
-    time.sleep(5)
-    # page.get_by_placeholder("身份证号").click()
-    # page.get_by_placeholder("身份证号").fill("37098219811113003X")
-    # page.get_by_placeholder("身份证号").press("Tab")
-    # page.get_by_placeholder("姓名/密码").fill("程悦鹏")
-    # page.get_by_placeholder("姓名/密码").press("Tab")
-    # input('input check')
-    # page.get_by_role("button", name="登录").click()
+    # input('login and press enter')
+
     courses = page.locator(
-        '//a[contains(text(), "进入学习") and not(./ancestor::tr//td[contains(text(), "100.00%")])]')
+        '//a[contains(text(), "进入学习") and not(./ancestor::tr//td[contains(text(), "100%")])]')
     courses.last.wait_for()
     logger.debug(f"Found {len(courses.all())} courses.")
     for course in courses.all():
@@ -57,6 +52,31 @@ def run(playwright: Playwright) -> None:
         sections = page.get_by_role("link", name="H5听课")
         sections.last.wait_for()
         for section in sections.all():
+            row_locator = section.locator('xpath=ancestor::tr')
+            logger.debug(f"Found section: {row_locator}")
+            logger.debug(f"Found section inner text: {row_locator.inner_text()}")
+            time_locator = row_locator.locator('td.td003 a')
+            first_time = time_locator.nth(-2).inner_text()
+            last_time = time_locator.nth(-1).inner_text()
+            logger.debug(
+                f"First time: {first_time}, Last time: {
+                    last_time}"
+            )
+            # 将时间字符串转为 datetime 对象，使用 "%H:%M:%S" 格式
+            first_time_obj = datetime.strptime(first_time, "%H:%M:%S")
+            last_time_obj = datetime.strptime(last_time, "%H:%M:%S")
+            # 计算时间差
+            time_difference = first_time_obj - last_time_obj
+            # 获取时间差的秒数
+            time_difference_in_seconds = time_difference.total_seconds()
+            logger.debug(
+                f"first time obj: {first_time_obj}, last time obj: {
+                    last_time_obj}, 时间差：{time_difference_in_seconds} 秒"
+            )
+
+            if time_difference_in_seconds < 0:
+                continue
+
             with page.expect_popup() as page1_info:
                 section.click()
             page1 = page1_info.value
@@ -65,12 +85,12 @@ def run(playwright: Playwright) -> None:
 
             page1.evaluate("""
                 video => {
-                    return new Promise(resolve => {
-                        video.play();
-                        video.onended = () => resolve();
-                    });
+                    video.play();
+                    video.volume = 0.01;
                 }
             """, video_element)
+
+            time.sleep(time_difference_in_seconds)
 
             # page1.once("dialog", lambda dialog: dialog.dismiss())
             page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()

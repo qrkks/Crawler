@@ -1,5 +1,8 @@
 from playwright.sync_api import Playwright, sync_playwright, expect
 import re
+from pathlib import Path
+import sys
+sys.path.append(str(Path(__file__).parent.parent))  # noqa
 from _log.log_config import setup_logging
 from decouple import config
 
