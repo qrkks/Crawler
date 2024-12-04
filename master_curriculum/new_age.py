@@ -45,11 +45,13 @@ def run(playwright: Playwright) -> None:
     #     logger.info("继续执行后续操作")
     # # page.get_by_text("同等学力新时代中国特色社会主义理论与实践2024秋冬同等学力", exact=True).click()
 
-    time.sleep(5)
-    context.storage_state(path=storage_state_path)
-    logger.debug(f"Saved storage state to {storage_state_path}")
+    # time.sleep(5)
+
 
     page.locator("#flipLessoned img").click()
+
+    context.storage_state(path=storage_state_path)
+    logger.debug(f"Saved storage state to {storage_state_path}")
 
     # courses = page.locator(".file-ico > .iconfont")
     # 定位所有包含 .zhihuishu-shipin 的元素
@@ -68,16 +70,32 @@ def run(playwright: Playwright) -> None:
         # 执行点击
         course.click()
         logger.debug("Course clicked.")
-        time.sleep(3600)
 
+        with page.expect_popup() as popup_info:
+            page.locator(".file-ico > .iconfont").first.click()
 
+        # 获取弹出的页面对象
+        page1 = popup_info.value  # 这里获取到的是弹出页面对象
 
+            # 查找页面上的视频元素
+        video_element = page1.query_selector('video')  # 假设视频是 <video> 标签
 
+        # 如果找到了视频元素，执行操作
+        if video_element:
+            # 播放视频
+            video_element.evaluate('video => video.play()')
 
-    # with page.expect_popup() as page1_info:
-    #     page.locator(".file-ico > .iconfont").first.click()
+            # 监听视频播放结束事件
+            video_element.evaluate('video => new Promise(resolve => video.onended = resolve)')
+
+            # 视频播放结束后关闭页面
+            logger.debug('视频播放结束，关闭页面')
+            page1.close()
+        else:
+            logger.debug('没有找到视频元素')
 
     input('end?')
+
     # ---------------------
     context.close()
     browser.close()
