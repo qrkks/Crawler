@@ -1,6 +1,6 @@
 from playwright.sync_api import Playwright, sync_playwright, expect
 import re
-from log.log_config import setup_logging
+from _log.log_config import setup_logging
 from decouple import config
 
 logger = setup_logging(__name__)
