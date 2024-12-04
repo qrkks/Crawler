@@ -1,6 +1,7 @@
 *.log
 *.env
 state/
+db/
 
 # Python-generated files
 __pycache__/

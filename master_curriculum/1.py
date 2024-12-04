@@ -28,7 +28,7 @@ def run(playwright: Playwright) -> None:
     # 获取所有的 <h3> 元素
     h3_elements = page.locator("h3")
 
-        # 等待 <h3> 元素加载完成，直到至少有一个元素可见
+    # 等待 <h3> 元素加载完成，直到至少有一个元素可见
     h3_elements.last.wait_for()
     logger.debug(h3_elements)
 
