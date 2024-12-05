@@ -1,13 +1,10 @@
 from playwright.sync_api import Playwright, sync_playwright
 from pathlib import Path
-import sys
-sys.path.append(str(Path(__file__).parent.parent))  # noqa
-from _log.log_config import setup_logging
+from loguru import logger
 from decouple import config
 import time
 import random
 
-logger = setup_logging(__name__)
 
 script_path = Path(__file__).parent
 logger.debug((script_path, Path(__file__)))
@@ -19,7 +16,9 @@ def run(playwright: Playwright) -> None:
 
     # 启动浏览器并创建上下文
     browser = playwright.chromium.launch(
-        executable_path=r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe', headless=False)
+        executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        headless=False,
+    )
 
     # 检查 state.json 是否存在
     if storage_state_path.exists():
@@ -29,12 +28,11 @@ def run(playwright: Playwright) -> None:
     else:
         context = browser.new_context()
         # context.storage_state(path="zhihuishu_state.json")
-        logger.debug(
-            f"No storage state file found")
+        logger.debug(f"No storage state file found")
 
     # 创建页面并执行后续操作
     page = context.new_page()
-    page.goto(config('ZHIHUISHU_URL'))
+    page.goto(url=config("ZHIHUISHU_URL"))  # type: ignore
 
     # # 尝试点击 "我的学堂"
     # try:
@@ -55,7 +53,8 @@ def run(playwright: Playwright) -> None:
 
     # 定位所有包含 .zhihuishu-shipin 并且不包含 .zhihuishu-wancheng 的元素
     courses = page.locator(
-        "//i[contains(@class, 'zhihuishu-shipin') and not(./ancestor::div[@class='file-item']//div[@class='file-rate']//i[contains(@class, 'zhihuishu-wancheng')])]")
+        "//i[contains(@class, 'zhihuishu-shipin') and not(./ancestor::div[@class='file-item']//div[@class='file-rate']//i[contains(@class, 'zhihuishu-wancheng')])]"
+    )
 
     # 等待元素加载
     courses.last.wait_for()
@@ -78,31 +77,35 @@ def run(playwright: Playwright) -> None:
 
         # 查找页面上的视频元素
         video_element = page1.wait_for_selector(
-            'video', state='visible')  # 等待 video 元素可见
+            "video", state="visible"
+        )  # 等待 video 元素可见
 
         if video_element:
             logger.debug("Video element found. Playing video.")
 
             # 播放视频
-            page1.evaluate("""
+            page1.evaluate(
+                """
                 video => {
                     return new Promise(resolve => {
                         video.play(); 
-                        video.volume = 0.01;
+                        video.volume = 0.001;
                         video.onended = () => resolve();
                     });
                 }
-            """, video_element)
+            """,
+                video_element,
+            )
 
             # 视频播放完成后关闭弹窗
-            logger.debug('Video playback finished, closing popup page.')
+            logger.debug("Video playback finished, closing popup page.")
         else:
-            logger.debug('No video element found.')
+            logger.debug("No video element found.")
 
         time.sleep(random.uniform(1, 3))
         page1.close()
 
-    input('end?')
+    input("end?")
 
     # ---------------------
     context.close()
