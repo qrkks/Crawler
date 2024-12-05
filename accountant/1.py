@@ -3,12 +3,10 @@ from icecream import ic
 import datetime
 
 
-# 配置 icecream 使用自定义输出函数
 ic.configureOutput(
     prefix=lambda: f"{datetime.datetime.now()}|",
     includeContext=True,
 )
-# ic.configureOutput(includeContext=True)
 
 logger.trace("Trace message")
 logger.debug("Debug message")
@@ -41,3 +39,8 @@ def foo(a: int, b: int) -> int:
 
 
 foo(1, 2)
+ic(foo(1, 2))
+ic()
+
+for i in range(10):
+    ic(i)

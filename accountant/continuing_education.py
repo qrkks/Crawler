@@ -33,7 +33,7 @@ def run(playwright: Playwright) -> None:
 
     # 创建页面并执行后续操作
     page = context.new_page()
-    page.goto(config("url")) # type: ignore
+    page.goto(config("url"))  # type: ignore
 
     # input('login and press enter to continue ...')
 
@@ -59,10 +59,7 @@ def run(playwright: Playwright) -> None:
             # logger.info(f"Found time locator's inner text: {time_locator.inner_text()}")
             first_time = time_locator.nth(-2).inner_text()
             last_time = time_locator.nth(-1).inner_text()
-            logger.info(
-                f"First time: {first_time}, Last time: {
-                    last_time}"
-            )
+            logger.info(f"First time: {first_time}, Last time: {last_time}")
             # 将时间字符串转为 datetime 对象，使用 "%H:%M:%S" 格式
             first_time_obj = datetime.strptime(first_time, "%H:%M:%S")
             last_time_obj = datetime.strptime(last_time, "%H:%M:%S")
@@ -75,7 +72,7 @@ def run(playwright: Playwright) -> None:
                     last_time_obj}, 时间差：{time_difference}, 时间差的秒数：{time_difference_in_seconds} 秒"
             )
 
-            if time_difference_in_seconds < 0:
+            if time_difference_in_seconds <= 0:
                 continue
 
             with page.expect_popup() as page1_info:
@@ -95,8 +92,10 @@ def run(playwright: Playwright) -> None:
             )
 
             time.sleep(time_difference_in_seconds)
-
-            page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()
+            try:
+                page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()
+            except Exception as e:
+                logger.error(f"点击 '安全退出 如果您使用的不是IE' 时出错: {e}")
             time.sleep(random.uniform(3, 5))
             page1.once("dialog", lambda dialog: dialog.accept())
             page1.close()
