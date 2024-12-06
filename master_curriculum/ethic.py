@@ -33,7 +33,7 @@ def run(playwright: Playwright) -> None:
 
     # 创建页面并执行后续操作
     page = context.new_page()
-    page.goto(config('YUKETANG_URL'))
+    page.goto(config('YUKETANG_URL')) # type: ignore
 
     # 依次点击页面元素
     page.locator("li").filter(has_text="课程班级").locator("svg").click()
