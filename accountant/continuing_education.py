@@ -1,6 +1,5 @@
 from datetime import datetime
 from playwright.sync_api import Playwright, sync_playwright
-import sys
 from pathlib import Path
 from loguru import logger
 from decouple import config
@@ -85,7 +84,7 @@ def run(playwright: Playwright) -> None:
                 """
                 video => {
                     video.play();
-                    video.volume = 0.005;
+                    video.volume = 0.0;
                 }
             """,
                 video_element,
