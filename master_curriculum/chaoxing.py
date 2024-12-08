@@ -15,14 +15,14 @@ ic.configureOutput(
 
 script_path = Path(__file__).parent
 storage_state_path = script_path / "state/chaoxing_state.json"
-ic(script_path, storage_state_path)
+ic(__file__, script_path, storage_state_path)
 
-first_iframe_locator: Any = None
-second_iframe_locator: Any = None
+# first_iframe_locator: Any = None
+# second_iframe_locator: Any = None
 
 
 def control_video_in_iframe(page):
-    global first_iframe_locator, second_iframe_locator
+    # global first_iframe_locator, second_iframe_locator
     # 等待 iframe 加载完成
     first_iframe_locator = page.frame_locator("#iframe")  # 替换为你的 iframe 的选择器
 
@@ -36,26 +36,29 @@ def control_video_in_iframe(page):
         "#video_html5_api"
     )  # 替换为正确的选择器
 
-    try:
-        ic(second_iframe_locator.frame_content)
-    except Exception:
-        ic("没有farme_content", Exception)
+    # try:
+    #     ic(second_iframe_locator.frame_content)
+    # except Exception:
+    #     ic("没有farme_content", Exception)
 
     # 将 Locator 转换为 ElementHandle
     video_element_handle = video_element.element_handle()
     ic(video_element_handle)
 
     # 控制视频播放
-    page.evaluate(
-        """
-        (video) => {
-            video.play();  // 播放视频
-        }
-    """,
-        video_element_handle,
-    )
-
-    ic("Video playback started!")
+    try:
+        page.evaluate(
+            """
+            (video) => {
+                video.play();  // 播放视频
+            }
+        """,
+            video_element_handle,
+        )
+        ic("Video playback started!")
+    except Exception as e:
+        ic("Error starting video playback:", str(e))
+        return
 
 
 def run(playwright: Playwright, subject: str) -> None:
@@ -97,29 +100,24 @@ def run(playwright: Playwright, subject: str) -> None:
 
     page1 = page1_info.value
     articles = page1.locator(
-        '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
+        # '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
+        '//a[not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]//span[@class="articlename"]'
     )
-    # '//a[not(.//em[@class="openlock"])]//span[@class="articlename"]'
 
     articles.last.wait_for()
     ic(total_article := articles.count())
 
-    for idx, article in enumerate(articles.all()):
-        ic(f"{(idx+1)}/{total_article}")
+    for idx, article in enumerate(articles.all()[:4]):
+        ic(f"{idx}/{total_article}")
         logger.info(article.inner_text())
         time.sleep(uniform(1, 3))
+        article.wait_for()
         article.click()
         control_video_in_iframe(page1)
-        # # task_1 = first_iframe_locator.locator("i").inner_text()
-        # # task_2 = (
-        # #     page1.locator("#iframe")
-        # #     .content_frame.get_by_label("任务点未完成")
-        # #     .nth(1)
-        # #     .inner_text()
-        # # )
-        # # ic(task_1, task_2)
         input(f"Press Enter to {idx+2}/{total_article} if this article has finished...")
         page1.get_by_text("回到课程").click()
+        page1.wait_for_load_state("load")  # 等待页面加载完成
+
     # ---------------------
     input("Press Enter to end...")
     context.close()
