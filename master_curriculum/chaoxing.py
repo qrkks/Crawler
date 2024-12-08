@@ -4,7 +4,6 @@ from decouple import config
 from loguru import logger
 from icecream import ic
 import datetime
-from typing import Any
 import time
 from random import uniform
 
@@ -66,24 +65,21 @@ def run(playwright: Playwright, subject: str) -> None:
         executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         headless=False,
     )
+
     if storage_state_path.exists():
-        # 如果 state.json 文件存在，加载存储状态
         context = browser.new_context(storage_state=storage_state_path)
         logger.warning(f"Loaded storage state from {storage_state_path}")
-
         page = context.new_page()
         page.goto(config("CHAOXING_URL"))  # type: ignore
     else:
-        # 如果 state.json 文件不存在，创建新的上下文并保存状态
         context = browser.new_context()
         context.storage_state(path="chaoxing_state.json")
         logger.error(
             f"No storage state file found, creating new context and saving state."
         )
-
         page = context.new_page()
         page.goto(
-            "https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2F%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2"
+            "https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2"
         )
         page.get_by_placeholder("手机号/超星号").click()
         page.get_by_placeholder("手机号/超星号").fill(config("mobile"))  # type: ignore
@@ -99,26 +95,48 @@ def run(playwright: Playwright, subject: str) -> None:
     context.storage_state(path=storage_state_path)
 
     page1 = page1_info.value
-    articles = page1.locator(
-        # '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
-        '//a[not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]//span[@class="articlename"]'
-    )
+    page1.wait_for_load_state("load")  # 等待课程页面加载
 
-    articles.last.wait_for()
-    ic(total_article := articles.count())
+    count_of_articles = 0
+    while True:
+        count_of_articles += 1
+        # 重新获取文章列表
+        articles = page1.locator(
+            # '//a[not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]//span[@class="articlename"]'
+            '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
+        )
 
-    for idx, article in enumerate(articles.all()[:4]):
-        ic(f"{idx}/{total_article}")
+        total_article = articles.count()
+        ic(f"还有{total_article}节课")
+
+        if total_article == 0:
+            ic("没有更多文章了")
+            break  # 如果没有更多文章，退出循环
+
+        # if count_of_articles > number_of_articles:
+        #     ic("已经播放了指定数量的课程了")
+        #     break
+
+        # 获取第一个文章并点击
+        article = articles.first
         logger.info(article.inner_text())
-        time.sleep(uniform(1, 3))
         article.wait_for()
         article.click()
+
+        # 控制视频播放
         control_video_in_iframe(page1)
-        input(f"Press Enter to {idx+2}/{total_article} if this article has finished...")
+
+        # # 等待视频播放完成（可以改为自定义的等待方式，比如等待视频结束）
+        # while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
+        #     time.sleep(1)  # 每秒检查视频是否播放完毕
+        input(
+            f"Press Enter to {count_of_articles+1}{'nd' if count_of_articles+1 == 2 else 'rd' if count_of_articles+1 == 3 else 'th'} article if this article has finished..."
+        )
+
+        # 点击回到课程按钮
         page1.get_by_text("回到课程").click()
         page1.wait_for_load_state("load")  # 等待页面加载完成
 
-    # ---------------------
     input("Press Enter to end...")
     context.close()
     browser.close()
