@@ -50,6 +50,7 @@ def control_video_in_iframe(page):
             """
             (video) => {
                 video.play();  // 播放视频
+                video.volume = 0.3;  // 设置音量
             }
         """,
             video_element_handle,
@@ -106,8 +107,7 @@ def run(playwright: Playwright, subject: str) -> None:
             '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
         )
 
-        total_article = articles.count()
-        ic(f"还有{total_article}节课")
+        ic(f"还有{(total_article:=articles.count())}节课")
 
         if total_article == 0:
             ic("没有更多文章了")
@@ -118,6 +118,7 @@ def run(playwright: Playwright, subject: str) -> None:
         #     break
 
         # 获取第一个文章并点击
+        time.sleep(uniform(1, 3))
         article = articles.first
         logger.info(article.inner_text())
         article.wait_for()
@@ -130,7 +131,7 @@ def run(playwright: Playwright, subject: str) -> None:
         # while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
         #     time.sleep(1)  # 每秒检查视频是否播放完毕
         input(
-            f"Press Enter to {count_of_articles+1}{'nd' if count_of_articles+1 == 2 else 'rd' if count_of_articles+1 == 3 else 'th'} article if this article has finished..."
+            f"Press Enter to 1/{total_article} article if this article has finished..."
         )
 
         # 点击回到课程按钮

@@ -1,4 +1,7 @@
 from playwright.sync_api import Playwright, sync_playwright, expect
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _log.log_config import setup_logging
 from decouple import config
 import os
@@ -76,3 +79,4 @@ def run(playwright: Playwright) -> None:
 
 with sync_playwright() as playwright:
     run(playwright)
+
