@@ -20,7 +20,7 @@ ic(__file__, script_path, storage_state_path)
 # second_iframe_locator: Any = None
 
 
-def control_video_in_iframe(page):
+def control_video_in_iframe(page, volume):
     # global first_iframe_locator, second_iframe_locator
     # 等待 iframe 加载完成
     first_iframe_locator = page.frame_locator("#iframe")  # 替换为你的 iframe 的选择器
@@ -48,12 +48,12 @@ def control_video_in_iframe(page):
     try:
         page.evaluate(
             """
-            (video) => {
+            ([video,volume]) => {
                 video.play();  // 播放视频
-                video.volume = 0.3;  // 设置音量
+                video.volume = volume;  // 设置音量
             }
         """,
-            video_element_handle,
+            [video_element_handle, volume],
         )
         ic("Video playback started!")
     except Exception as e:
@@ -61,7 +61,7 @@ def control_video_in_iframe(page):
         return
 
 
-def run(playwright: Playwright, subject: str) -> None:
+def run(playwright: Playwright, subject: str, volume: float = 0.3) -> None:
     browser = playwright.chromium.launch(
         executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         headless=False,
@@ -125,7 +125,7 @@ def run(playwright: Playwright, subject: str) -> None:
         article.click()
 
         # 控制视频播放
-        control_video_in_iframe(page1)
+        control_video_in_iframe(page1, volume)
 
         # # 等待视频播放完成（可以改为自定义的等待方式，比如等待视频结束）
         # while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
