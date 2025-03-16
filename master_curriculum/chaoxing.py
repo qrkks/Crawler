@@ -20,46 +20,106 @@ ic(__file__, script_path, storage_state_path)
 # second_iframe_locator: Any = None
 
 
-def control_video_in_iframe(page, volume):
-    # global first_iframe_locator, second_iframe_locator
-    # 等待 iframe 加载完成
-    first_iframe_locator = page.frame_locator("#iframe")  # 替换为你的 iframe 的选择器
-
-    second_iframe_locator = first_iframe_locator.frame_locator("#ext-gen1050 > iframe")
-
-    # 等待 video 元素加载完成（在 iframe 中）
-    second_iframe_locator.locator("#video_html5_api").wait_for()  # 等待 video 元素加载
-
-    # 获取 video 元素
-    video_element = second_iframe_locator.locator(
-        "#video_html5_api"
-    )  # 替换为正确的选择器
-
-    # try:
-    #     ic(second_iframe_locator.frame_content)
-    # except Exception:
-    #     ic("没有farme_content", Exception)
-
-    # 将 Locator 转换为 ElementHandle
-    video_element_handle = video_element.element_handle()
-    ic(video_element_handle)
-
-    # 控制视频播放
+def check_video_status(iframe_locator):
+    """检查视频状态的辅助函数"""
     try:
-        page.evaluate(
-            """
-            ([video,volume]) => {
-                video.play();  // 播放视频
-                video.volume = volume;  // 设置音量
-            }
-        """,
-            [video_element_handle, volume],
-        )
-        ic("Video playback started!")
+        # 检查视频是否存在
+        video = iframe_locator.locator("#video_html5_api")
+        if not video.is_visible():
+            return False, "视频元素不可见"
+        
+        # 检查视频状态
+        status = video.evaluate("""
+            video => ({
+                currentTime: video.currentTime,
+                duration: video.duration,
+                paused: video.paused,
+                ended: video.ended,
+                readyState: video.readyState
+            })
+        """)
+        
+        return True, status
     except Exception as e:
-        ic("Error starting video playback:", str(e))
-        return
+        return False, f"检查视频状态出错: {str(e)}"
 
+def control_video_in_iframe(page, volume):
+    try:
+        first_iframe_locator = page.frame_locator("#iframe")
+        # 使用更灵活的选择器
+        second_iframe_locator = first_iframe_locator.frame_locator("iframe").first
+        
+        # 等待视频元素加载，设置超时时间
+        video_element = second_iframe_locator.locator("#video_html5_api")
+        video_element.wait_for(timeout=10000)  # 10秒超时
+        
+        video_element_handle = video_element.element_handle()
+        
+        # 初始化视频
+        page.evaluate("""
+            ([video,volume]) => {
+                video.play();
+                video.volume = volume;
+                // 确保视频不会自动暂停
+                video.addEventListener('pause', function() {
+                    if (!video.ended) video.play();
+                });
+            }
+        """, [video_element_handle, volume])
+        
+        ic("视频开始播放")
+        return True
+        
+    except Exception as e:
+        ic(f"视频控制初始化失败: {str(e)}")
+        return False
+
+def wait_for_video_completion(page1, timeout=7200):  # 默认最长等待2小时
+    """等待视频播放完成的改进函数"""
+    start_time = time.time()
+    last_time = 0
+    stuck_count = 0
+    
+    while True:
+        try:
+            # 获取视频状态
+            success, status = check_video_status(page1.frame_locator("#iframe").frame_locator("iframe").first)
+            
+            if not success:
+                ic(f"视频状态检查失败: {status}")
+                return False
+                
+            if status['ended']:
+                ic("视频播放完成")
+                return True
+                
+            # 检查视频是否卡住
+            if abs(status['currentTime'] - last_time) < 0.1:
+                stuck_count += 1
+                if stuck_count >= 3:  # 连续3次检测到视频未播放
+                    ic("视频可能卡住了，尝试恢复播放")
+                    control_video_in_iframe(page1, 0)  # 重新开始播放
+                    stuck_count = 0
+            else:
+                stuck_count = 0
+                
+            last_time = status['currentTime']
+            
+            # 检查是否超时
+            if time.time() - start_time > timeout:
+                ic("视频播放超时")
+                return False
+                
+            # 打印播放进度
+            if status['duration'] > 0:
+                progress = (status['currentTime'] / status['duration']) * 100
+                ic(f"播放进度: {progress:.1f}%")
+                
+            time.sleep(5)  # 每5秒检查一次状态
+            
+        except Exception as e:
+            ic(f"等待视频完成时发生错误: {str(e)}")
+            return False
 
 def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
     browser = playwright.chromium.launch(
@@ -125,20 +185,22 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
         article.click()
 
         # 控制视频播放
-        control_video_in_iframe(page1, volume)
-
-        # # 等待视频播放完成（可以改为自定义的等待方式，比如等待视频结束）
-        while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
-            time.sleep(5)  # 检查视频是否播放完毕
-        # input(
-        #     f"Press Enter to 1/{total_article} article if this article has finished..."
-        # )
+        if control_video_in_iframe(page1, volume):
+            # 等待视频播放完成
+            if not wait_for_video_completion(page1):
+                ic("视频播放异常，跳过当前视频")
+        else:
+            ic("视频控制失败，跳过当前视频")
 
         # 点击回到课程按钮
-        page1.locator("text=回到课程").wait_for(state="visible")  # 等待元素可见
-        page1.locator("text=回到课程").click()  # 点击元素
-
-        page1.wait_for_load_state("load")  # 等待页面加载完成
+        try:
+            page1.locator("text=回到课程").wait_for(state="visible", timeout=5000)
+            page1.locator("text=回到课程").click()
+            page1.wait_for_load_state("load")
+        except Exception as e:
+            ic(f"返回课程列表失败: {str(e)}")
+            # 尝试刷新页面
+            page1.reload()
 
     input("Press Enter to end...")
     context.close()
