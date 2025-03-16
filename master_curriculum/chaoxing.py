@@ -28,15 +28,17 @@ def check_video_status(iframe_locator):
         if not video.is_visible():
             return False, "视频元素不可见"
         
-        # 检查视频状态
-        status = video.evaluate("""
-            video => ({
-                currentTime: video.currentTime,
-                duration: video.duration,
-                paused: video.paused,
-                ended: video.ended,
-                readyState: video.readyState
-            })
+        # 检查视频状态，明确指定返回类型为 dict
+        status: dict = video.evaluate("""
+            (video) => {
+                return {
+                    currentTime: video.currentTime,
+                    duration: video.duration,
+                    paused: video.paused,
+                    ended: video.ended,
+                    readyState: video.readyState
+                };
+            }
         """)
         
         return True, status
@@ -74,10 +76,9 @@ def control_video_in_iframe(page, volume):
         ic(f"视频控制初始化失败: {str(e)}")
         return False
 
-def wait_for_video_completion(page1, timeout=7200):  # 默认最长等待2小时
-    """等待视频播放完成的改进函数"""
+def wait_for_video_completion(page1, timeout=7200):
     start_time = time.time()
-    last_time = 0
+    last_time = 0.0  # 明确指定为浮点数
     stuck_count = 0
     
     while True:
@@ -88,22 +89,27 @@ def wait_for_video_completion(page1, timeout=7200):  # 默认最长等待2小时
             if not success:
                 ic(f"视频状态检查失败: {status}")
                 return False
-                
-            if status['ended']:
+            
+            # 使用 get() 方法安全地访问字典值，并指定类型
+            ended = bool(status.get('ended', False)) # type: ignore
+            current_time = float(status.get('currentTime', 0.0)) # type: ignore
+            duration = float(status.get('duration', 0.0)) # type: ignore
+            
+            if ended:
                 ic("视频播放完成")
                 return True
                 
             # 检查视频是否卡住
-            if abs(status['currentTime'] - last_time) < 0.1:
+            if abs(current_time - last_time) < 0.1:
                 stuck_count += 1
-                if stuck_count >= 3:  # 连续3次检测到视频未播放
+                if stuck_count >= 3:
                     ic("视频可能卡住了，尝试恢复播放")
-                    control_video_in_iframe(page1, 0)  # 重新开始播放
+                    control_video_in_iframe(page1, 0)
                     stuck_count = 0
             else:
                 stuck_count = 0
                 
-            last_time = status['currentTime']
+            last_time = current_time
             
             # 检查是否超时
             if time.time() - start_time > timeout:
@@ -111,11 +117,11 @@ def wait_for_video_completion(page1, timeout=7200):  # 默认最长等待2小时
                 return False
                 
             # 打印播放进度
-            if status['duration'] > 0:
-                progress = (status['currentTime'] / status['duration']) * 100
+            if duration > 0:
+                progress = (current_time / duration) * 100
                 ic(f"播放进度: {progress:.1f}%")
                 
-            time.sleep(5)  # 每5秒检查一次状态
+            time.sleep(5)
             
         except Exception as e:
             ic(f"等待视频完成时发生错误: {str(e)}")
@@ -127,81 +133,118 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
         headless=False,
     )
 
-    if storage_state_path.exists():
-        context = browser.new_context(storage_state=storage_state_path)
-        logger.warning(f"Loaded storage state from {storage_state_path}")
-        page = context.new_page()
-        page.goto(config("CHAOXING_URL"))  # type: ignore
-    else:
-        context = browser.new_context()
-        context.storage_state(path="chaoxing_state.json")
-        logger.error(
-            f"No storage state file found, creating new context and saving state."
-        )
-        page = context.new_page()
-        page.goto(
-            "https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2"
-        )
-        page.get_by_placeholder("手机号/超星号").click()
-        page.get_by_placeholder("手机号/超星号").fill(config("mobile"))  # type: ignore
-        page.get_by_placeholder("手机号/超星号").press("Tab")
-        page.get_by_placeholder("学习通密码").fill(config("password"))  # type: ignore
-        page.get_by_role("button", name="登录").click()
-
-    with page.expect_popup() as page1_info:
-        page.locator('iframe[name="frame_content"]').content_frame.get_by_role(
-            "link", name=subject
-        ).click()
-
-    context.storage_state(path=storage_state_path)
-
-    page1 = page1_info.value
-    page1.wait_for_load_state("load")  # 等待课程页面加载
-
-    count_of_articles = 0
-    while True:
-        count_of_articles += 1
-        # 重新获取文章列表
-        articles = page1.locator(
-            # '//a[not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]//span[@class="articlename"]'
-            '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
-        )
-
-        ic(f"还有{(total_article:=articles.count())}节课")
-
-        if total_article == 0:
-            ic("没有更多文章了")
-            break  # 如果没有更多文章，退出循环
-
-        # if count_of_articles > number_of_articles:
-        #     ic("已经播放了指定数量的课程了")
-        #     break
-
-        # 获取第一个文章并点击
-        time.sleep(uniform(1, 3))
-        article = articles.first
-        logger.info(article.inner_text())
-        article.wait_for()
-        article.click()
-
-        # 控制视频播放
-        if control_video_in_iframe(page1, volume):
-            # 等待视频播放完成
-            if not wait_for_video_completion(page1):
-                ic("视频播放异常，跳过当前视频")
+    try:
+        if storage_state_path.exists():
+            context = browser.new_context(storage_state=storage_state_path)
+            logger.warning(f"Loaded storage state from {storage_state_path}")
+            page = context.new_page()
+            # 尝试访问页面，如果失败可能是登录状态过期
+            try:
+                page.goto(config("CHAOXING_URL"), timeout=10000)  # type: ignore # 10秒超时
+                # 检查是否需要重新登录（可以通过检查页面标题或特定元素）
+                if "登录" in page.title():
+                    raise Exception("登录状态已过期")
+            except Exception as e:
+                logger.warning(f"使用已保存状态失败，尝试重新登录: {str(e)}")
+                # 删除过期的状态文件
+                storage_state_path.unlink(missing_ok=True)
+                # 重新创建 context
+                context.close()
+                context = browser.new_context()
+                page = context.new_page()
+                # 执行登录流程
+                do_login(page)
         else:
-            ic("视频控制失败，跳过当前视频")
+            context = browser.new_context()
+            page = context.new_page()
+            do_login(page)
+            
+        # 保存新的登录状态
+        context.storage_state(path=storage_state_path)
+        
+        with page.expect_popup() as page1_info:
+            page.locator('iframe[name="frame_content"]').content_frame.get_by_role(
+                "link", name=subject
+            ).click()
 
-        # 点击回到课程按钮
-        try:
-            page1.locator("text=回到课程").wait_for(state="visible", timeout=5000)
-            page1.locator("text=回到课程").click()
-            page1.wait_for_load_state("load")
-        except Exception as e:
-            ic(f"返回课程列表失败: {str(e)}")
-            # 尝试刷新页面
-            page1.reload()
+        page1 = page1_info.value
+        page1.wait_for_load_state("load")  # 等待课程页面加载
 
-    input("Press Enter to end...")
-    context.close()
-    browser.close()
+        count_of_articles = 0
+        while True:
+            count_of_articles += 1
+            # 重新获取文章列表
+            articles = page1.locator(
+                # '//a[not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]//span[@class="articlename"]'
+                '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
+            )
+
+            ic(f"还有{(total_article:=articles.count())}节课")
+
+            if total_article == 0:
+                ic("没有更多文章了")
+                break  # 如果没有更多文章，退出循环
+
+            # if count_of_articles > number_of_articles:
+            #     ic("已经播放了指定数量的课程了")
+            #     break
+
+            # 获取第一个文章并点击
+            time.sleep(uniform(1, 3))
+            article = articles.first
+            logger.info(article.inner_text())
+            article.wait_for()
+            article.click()
+
+            # 控制视频播放
+            if control_video_in_iframe(page1, volume):
+                # 等待视频播放完成
+                if not wait_for_video_completion(page1):
+                    ic("视频播放异常，跳过当前视频")
+            else:
+                ic("视频控制失败，跳过当前视频")
+
+            # 点击回到课程按钮
+            try:
+                page1.locator("text=回到课程").wait_for(state="visible", timeout=5000)
+                page1.locator("text=回到课程").click()
+                page1.wait_for_load_state("load")
+            except Exception as e:
+                ic(f"返回课程列表失败: {str(e)}")
+                # 尝试刷新页面
+                page1.reload()
+
+        input("Press Enter to end...")
+        
+    except Exception as e:
+        logger.error(f"运行出错: {str(e)}")
+        raise
+    finally:
+        browser.close()
+
+def do_login(page):
+    """处理登录流程"""
+    try:
+        # 确保环境变量存在
+        if not config("mobile") or not config("password"):
+            raise ValueError("请在.env文件中配置 mobile 和 password")
+            
+        page.goto("https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2")
+        page.get_by_placeholder("手机号/超星号").click()
+        page.get_by_placeholder("手机号/超星号").fill(config("mobile"))
+        page.get_by_placeholder("手机号/超星号").press("Tab")
+        page.get_by_placeholder("学习通密码").fill(config("password"))
+        page.get_by_role("button", name="登录").click()
+        
+        # 等待登录成功
+        page.wait_for_load_state("networkidle")
+        
+        # 验证登录是否成功
+        if "登录" in page.title():
+            raise Exception("登录失败，请检查用户名和密码")
+            
+        logger.info("登录成功")
+        
+    except Exception as e:
+        logger.error(f"登录失败: {str(e)}")
+        raise
