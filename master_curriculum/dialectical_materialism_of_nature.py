@@ -3,4 +3,4 @@ from chaoxing import run
 
 
 with sync_playwright() as playwright:
-    run(playwright, subject="自然辩证法概论")
+    run(playwright, "自然辩证法概论")
