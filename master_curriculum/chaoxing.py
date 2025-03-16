@@ -1,4 +1,4 @@
-from playwright.sync_api import Playwright, sync_playwright
+from playwright.sync_api import Playwright
 from pathlib import Path
 from decouple import config
 from loguru import logger
@@ -28,7 +28,7 @@ def check_video_status(iframe_locator):
         if not video.is_visible():
             return False, "视频元素不可见"
         
-        # 检查视频状态，明确指定返回类型为 dict
+        # 检查视频状态
         status: dict = video.evaluate("""
             (video) => {
                 return {
@@ -45,20 +45,22 @@ def check_video_status(iframe_locator):
     except Exception as e:
         return False, f"检查视频状态出错: {str(e)}"
 
+
 def control_video_in_iframe(page, volume):
     try:
         first_iframe_locator = page.frame_locator("#iframe")
         # 使用更灵活的选择器
         second_iframe_locator = first_iframe_locator.frame_locator("iframe").first
-        
+
         # 等待视频元素加载，设置超时时间
         video_element = second_iframe_locator.locator("#video_html5_api")
         video_element.wait_for(timeout=10000)  # 10秒超时
-        
+
         video_element_handle = video_element.element_handle()
-        
+
         # 初始化视频
-        page.evaluate("""
+        page.evaluate(
+            """
             ([video,volume]) => {
                 video.play();
                 video.volume = volume;
@@ -67,43 +69,47 @@ def control_video_in_iframe(page, volume):
                     if (!video.ended) video.play();
                 });
             }
-        """, [video_element_handle, volume])
-        
+        """,
+            [video_element_handle, volume],
+        )
+
         ic("视频开始播放")
         return True
-        
+
     except Exception as e:
         ic(f"视频控制初始化失败: {str(e)}")
         return False
 
+
 def wait_for_video_completion(page1, timeout=7200):
     start_time = time.time()
-    last_time = 0.0  # 明确指定为浮点数
+    last_time = 0.0
     stuck_count = 0
+    
+    def log_status(message: str) -> None:
+        """统一的日志输出格式"""
+        logger.info(f"视频状态 | {message}")
     
     while True:
         try:
-            # 获取视频状态
             success, status = check_video_status(page1.frame_locator("#iframe").frame_locator("iframe").first)
             
             if not success:
-                ic(f"视频状态检查失败: {status}")
+                log_status(f"检查失败: {status}")
                 return False
             
-            # 使用 get() 方法安全地访问字典值，并指定类型
             ended = bool(status.get('ended', False)) # type: ignore
             current_time = float(status.get('currentTime', 0.0)) # type: ignore
             duration = float(status.get('duration', 0.0)) # type: ignore
             
             if ended:
-                ic("视频播放完成")
+                log_status("播放完成")
                 return True
                 
-            # 检查视频是否卡住
             if abs(current_time - last_time) < 0.1:
                 stuck_count += 1
                 if stuck_count >= 3:
-                    ic("视频可能卡住了，尝试恢复播放")
+                    log_status("视频可能卡住了，尝试恢复播放")
                     control_video_in_iframe(page1, 0)
                     stuck_count = 0
             else:
@@ -111,21 +117,20 @@ def wait_for_video_completion(page1, timeout=7200):
                 
             last_time = current_time
             
-            # 检查是否超时
             if time.time() - start_time > timeout:
-                ic("视频播放超时")
+                log_status("播放超时")
                 return False
                 
-            # 打印播放进度
             if duration > 0:
                 progress = (current_time / duration) * 100
-                ic(f"播放进度: {progress:.1f}%")
+                log_status(f"播放进度: {progress:.1f}%")
                 
             time.sleep(10)
             
         except Exception as e:
-            ic(f"等待视频完成时发生错误: {str(e)}")
+            log_status(f"发生错误: {str(e)}")
             return False
+
 
 def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
     browser = playwright.chromium.launch(
@@ -140,7 +145,7 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
             page = context.new_page()
             # 尝试访问页面，如果失败可能是登录状态过期
             try:
-                page.goto(config("CHAOXING_URL"), timeout=10000)  # type: ignore # 10秒超时
+                page.goto(str(config("CHAOXING_URL")), timeout=10000)
                 # 检查是否需要重新登录（可以通过检查页面标题或特定元素）
                 if "登录" in page.title():
                     raise Exception("登录状态已过期")
@@ -158,10 +163,10 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
             context = browser.new_context()
             page = context.new_page()
             do_login(page)
-            
+
         # 保存新的登录状态
         context.storage_state(path=storage_state_path)
-        
+
         with page.expect_popup() as page1_info:
             page.locator('iframe[name="frame_content"]').content_frame.get_by_role(
                 "link", name=subject
@@ -215,12 +220,13 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
                 page1.reload()
 
         input("Press Enter to end...")
-        
+
     except Exception as e:
         logger.error(f"运行出错: {str(e)}")
         raise
     finally:
         browser.close()
+
 
 def do_login(page):
     """处理登录流程"""
@@ -228,23 +234,25 @@ def do_login(page):
         # 确保环境变量存在
         if not config("mobile") or not config("password"):
             raise ValueError("请在.env文件中配置 mobile 和 password")
-            
-        page.goto("https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2")
+
+        page.goto(
+            "https://passport2.chaoxing.com/login?fid=12&refer=http%3A%2Fi.chaoxing.com%2Fbase%3Ft%3D1732675476657&space=2"
+        )
         page.get_by_placeholder("手机号/超星号").click()
         page.get_by_placeholder("手机号/超星号").fill(config("mobile"))
         page.get_by_placeholder("手机号/超星号").press("Tab")
         page.get_by_placeholder("学习通密码").fill(config("password"))
         page.get_by_role("button", name="登录").click()
-        
+
         # 等待登录成功
         page.wait_for_load_state("networkidle")
-        
+
         # 验证登录是否成功
         if "登录" in page.title():
             raise Exception("登录失败，请检查用户名和密码")
-            
+
         logger.info("登录成功")
-        
+
     except Exception as e:
         logger.error(f"登录失败: {str(e)}")
         raise
