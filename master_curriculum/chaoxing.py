@@ -61,7 +61,7 @@ def control_video_in_iframe(page, volume):
         return
 
 
-def run(playwright: Playwright, subject: str, volume: float = 0.3) -> None:
+def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
     browser = playwright.chromium.launch(
         executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         headless=False,
@@ -128,14 +128,16 @@ def run(playwright: Playwright, subject: str, volume: float = 0.3) -> None:
         control_video_in_iframe(page1, volume)
 
         # # 等待视频播放完成（可以改为自定义的等待方式，比如等待视频结束）
-        # while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
-        #     time.sleep(1)  # 每秒检查视频是否播放完毕
-        input(
-            f"Press Enter to 1/{total_article} article if this article has finished..."
-        )
+        while page1.locator("#video_html5_api").evaluate("video => !video.ended") == True:
+            time.sleep(5)  # 检查视频是否播放完毕
+        # input(
+        #     f"Press Enter to 1/{total_article} article if this article has finished..."
+        # )
 
         # 点击回到课程按钮
-        page1.get_by_text("回到课程").click()
+        page1.locator("text=回到课程").wait_for(state="visible")  # 等待元素可见
+        page1.locator("text=回到课程").click()  # 点击元素
+
         page1.wait_for_load_state("load")  # 等待页面加载完成
 
     input("Press Enter to end...")
