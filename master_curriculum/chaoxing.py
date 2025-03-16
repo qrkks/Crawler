@@ -82,14 +82,20 @@ def control_video_in_iframe(page, volume):
         return False
 
 
-def wait_for_video_completion(page1, timeout=7200):
-    start_time = time.time()
+def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=None):
     last_time = 0.0
     stuck_count = 0
+    video_start_time = time.time()  # 视频开始时间
     
     def log_status(message: str) -> None:
         """统一的日志输出格式"""
-        logger.info(f"视频状态 | {message}")
+        if shutdown_after > 0 and start_time:
+            # 计算距离关机还有多少分钟
+            elapsed_minutes = (time.time() - start_time) / 60
+            remaining_minutes = shutdown_after - elapsed_minutes
+            logger.info(f"视频状态 | {message} | 距离关机还有 {remaining_minutes:.1f} 分钟")
+        else:
+            logger.info(f"视频状态 | {message}")
     
     while True:
         try:
@@ -118,7 +124,7 @@ def wait_for_video_completion(page1, timeout=7200):
                 
             last_time = current_time
             
-            if time.time() - start_time > timeout:
+            if time.time() - video_start_time > timeout:
                 log_status("播放超时")
                 return False
                 
@@ -144,13 +150,15 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
         shutdown_after: 播放多少分钟后关机，0表示不关机
     """
     start_time = time.time()
+    shutdown_scheduled = False
+    browser = None
     
-    browser = playwright.chromium.launch(
-        executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        headless=False,
-    )
-
     try:
+        browser = playwright.chromium.launch(
+            executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            headless=False,
+        )
+        
         if storage_state_path.exists():
             context = browser.new_context(storage_state=storage_state_path)
             logger.warning(f"Loaded storage state from {storage_state_path}")
@@ -195,6 +203,7 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
                 if elapsed_minutes >= shutdown_after:
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
                     os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
+                    shutdown_scheduled = True  # 标记已经设置了关机
                     input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
                     os.system("shutdown /s /t 0")  # 立即关机
                     return
@@ -225,8 +234,8 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
 
             # 控制视频播放
             if control_video_in_iframe(page1, volume):
-                # 等待视频播放完成
-                if not wait_for_video_completion(page1):
+                # 等待视频播放完成，传入关机参数
+                if not wait_for_video_completion(page1, shutdown_after=shutdown_after, start_time=start_time):
                     ic("视频播放异常，跳过当前视频")
             else:
                 ic("视频控制失败，跳过当前视频")
@@ -244,14 +253,47 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
         input("Press Enter to end...")
 
     except KeyboardInterrupt:
+        print("\n" + "="*50)
+        print("用户中断运行")
+        if shutdown_after > 0:
+            remaining_minutes = shutdown_after - ((time.time() - start_time) / 60)
+            print(f"已播放 {(time.time() - start_time) / 60:.1f} 分钟，原计划 {shutdown_after} 分钟后关机")
+            
+        if shutdown_scheduled:
+            print("检测到关机计划，正在取消关机...")
+            cancel_result = os.system("shutdown /a")
+            if cancel_result == 0:
+                print("关机已取消！系统将不会关闭。")
+            else:
+                print("取消关机失败，请手动检查系统是否仍将关机。")
+        else:
+            print("程序已停止。")
+        print("="*50)
         logger.info("用户中断运行")
-        # 如果有待执行的关机命令，取消它
-        os.system("shutdown /a")
+        
     except Exception as e:
         logger.error(f"运行出错: {str(e)}")
+        if shutdown_scheduled:
+            print("\n由于错误，正在取消关机...")
+            os.system("shutdown /a")
+            print("关机已取消！")
         raise
+        
     finally:
-        browser.close()
+        if shutdown_scheduled:
+            try:
+                logger.info("最终检查：确保取消关机...")
+                os.system("shutdown /a")
+            except:
+                pass
+                
+        # 安全关闭浏览器
+        if browser:
+            try:
+                browser.close()
+            except Exception as e:
+                # 忽略浏览器关闭错误
+                logger.debug(f"关闭浏览器时出错（可以忽略）: {str(e)}")
 
 
 def do_login(page):
