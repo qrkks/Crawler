@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 import random
 from loguru import logger
+from typing import cast
 
 def run(playwright: Playwright, course_name: str) -> None:
     """
@@ -36,7 +37,8 @@ def run(playwright: Playwright, course_name: str) -> None:
             logger.debug(f"Created new context and saving state to {storage_state_path}")
 
         page = context.new_page()
-        page.goto(str(config("YUKETANG_URL")))
+        url = cast(str, config("YUKETANG_URL"))
+        page.goto(url)
 
         # 导航到课程
         page.locator("li").filter(has_text="课程班级").locator("svg").click()

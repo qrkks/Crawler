@@ -121,7 +121,7 @@ def wait_for_video_completion(page1, timeout=7200):
                 progress = (current_time / duration) * 100
                 ic(f"播放进度: {progress:.1f}%")
                 
-            time.sleep(5)
+            time.sleep(10)
             
         except Exception as e:
             ic(f"等待视频完成时发生错误: {str(e)}")
