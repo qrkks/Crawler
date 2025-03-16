@@ -6,6 +6,7 @@ from icecream import ic
 import datetime
 import time
 from random import uniform
+import os
 
 ic.configureOutput(
     prefix=lambda: f"{datetime.datetime.now()}|",
@@ -132,7 +133,18 @@ def wait_for_video_completion(page1, timeout=7200):
             return False
 
 
-def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
+def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
+    """
+    运行超星自动播放
+    
+    Args:
+        playwright: Playwright 实例
+        subject: 课程名称
+        volume: 音量大小，默认为1
+        shutdown_after: 播放多少分钟后关机，0表示不关机
+    """
+    start_time = time.time()
+    
     browser = playwright.chromium.launch(
         executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         headless=False,
@@ -177,6 +189,16 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
 
         count_of_articles = 0
         while True:
+            # 检查是否需要关机
+            if shutdown_after > 0:
+                elapsed_minutes = (time.time() - start_time) / 60
+                if elapsed_minutes >= shutdown_after:
+                    logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
+                    os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
+                    input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
+                    os.system("shutdown /s /t 0")  # 立即关机
+                    return
+                    
             count_of_articles += 1
             # 重新获取文章列表
             articles = page1.locator(
@@ -221,6 +243,10 @@ def run(playwright: Playwright, subject: str, volume: float = 1) -> None:
 
         input("Press Enter to end...")
 
+    except KeyboardInterrupt:
+        logger.info("用户中断运行")
+        # 如果有待执行的关机命令，取消它
+        os.system("shutdown /a")
     except Exception as e:
         logger.error(f"运行出错: {str(e)}")
         raise
