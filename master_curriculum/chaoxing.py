@@ -49,7 +49,91 @@ def check_video_status(iframe_locator):
         return False, f"检查视频状态出错: {str(e)}"
 
 
-def control_video_in_iframe(page, volume):
+def scroll_active_item_to_center(page1):
+    """
+    将详情页中侧边栏的高亮课程滚动到视口中央
+    
+    Args:
+        page1: 课程详情页面（视频播放页面）
+    """
+    try:
+        # 等待页面完全加载
+        page1.wait_for_load_state("networkidle", timeout=10000)
+        
+        # 尝试多种可能的侧边栏结构
+        sidebar_selectors = [
+            "#coursetree",           # 常见的课程树ID
+            ".catalogue",            # 可能的目录类名
+            ".chaptertree",          # 章节树
+            ".section-list",         # 章节列表
+            "div[class*='sidebar']", # 包含sidebar的类
+            "div[class*='menu']",    # 包含menu的类
+            ".nav-content"           # 导航内容
+        ]
+        
+        for selector in sidebar_selectors:
+            sidebar = page1.locator(selector)
+            if sidebar.count() > 0 and sidebar.is_visible():
+                ic(f"找到侧边栏: {selector}")
+                
+                # 尝试查找高亮/当前项
+                active_selectors = [
+                    "li.active",                 # 激活的列表项
+                    "li.current",                # 当前项
+                    "li.highlight",              # 高亮项
+                    "li[class*='selected']",     # 包含selected的类
+                    "li.chapterActive",          # 章节激活类
+                    "a.active",                  # 激活的链接
+                    "a.orange",                  # 超星可能使用的颜色类
+                    "li:has(em.openlock)",       # 包含开锁图标的项
+                    "li:has(.currents)",         # 包含currents类的项
+                    ".currents",                 # 直接的currents类
+                    "[class*='active']"          # 任何包含active的元素
+                ]
+                
+                for active_selector in active_selectors:
+                    full_selector = f"{selector} {active_selector}"
+                    active_items = page1.locator(full_selector)
+                    
+                    if active_items.count() > 0:
+                        active_item = active_items.first
+                        if active_item.is_visible():
+                            ic(f"找到高亮项: {full_selector}")
+                            
+                            # 滚动到元素中央
+                            active_item.scroll_into_view_if_needed()
+                            
+                            # 使用JavaScript确保元素在视口中央
+                            page1.evaluate("""
+                                (element) => {
+                                    element.scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'center'
+                                    });
+                                    
+                                    // 添加一个临时高亮效果
+                                    const originalBackground = element.style.backgroundColor;
+                                    element.style.backgroundColor = '#ffff99';
+                                    setTimeout(() => {
+                                        element.style.backgroundColor = originalBackground;
+                                    }, 2000);
+                                }
+                            """, active_item.element_handle())
+                            
+                            ic("已将高亮项滚动到视口中央")
+                            return True
+                
+                ic(f"在侧边栏 {selector} 中未找到高亮项")
+        
+        ic("未找到可见的侧边栏或高亮项")
+        return False
+        
+    except Exception as e:
+        ic(f"滚动侧边栏高亮项到中央时出错: {str(e)}")
+        return False
+
+
+def control_video_in_iframe(page, volume, fullscreen=False):
     try:
         # 先等待页面加载完成
         page.wait_for_load_state("networkidle", timeout=15000)  # 增加超时时间
@@ -95,7 +179,7 @@ def control_video_in_iframe(page, volume):
                 )
 
                 ic("主页面视频开始播放")
-                wait_for_video_completion(page)
+                wait_for_video_completion(page, fullscreen=fullscreen)
                 return True
 
             return False
@@ -152,7 +236,7 @@ def control_video_in_iframe(page, volume):
                     )
 
                     ic("第一层iframe中的视频开始播放")
-                    wait_for_video_completion(page, iframe_locator=first_iframe_locator)
+                    wait_for_video_completion(page, iframe_locator=first_iframe_locator, fullscreen=fullscreen)
                     first_level_video_found = True
                     break
             except Exception as e:
@@ -193,11 +277,10 @@ def control_video_in_iframe(page, volume):
                             # 额外确保视频在视口中间
                             page.evaluate("""
                                 (element) => {
-                                    // 滚动到元素位置
                                     element.scrollIntoView({
                                         behavior: 'smooth',
-                                        block: 'center',     // 垂直居中
-                                        inline: 'center'     // 水平居中
+                                        block: 'center',
+                                        inline: 'center'
                                     });
                                 }
                             """, video_element.element_handle())
@@ -205,7 +288,7 @@ def control_video_in_iframe(page, volume):
                             # 等待滚动完成
                             time.sleep(1)
                             
-                            # 继续播放视频
+                            # 播放视频
                             video_element_handle = video_element.element_handle()
                             page.evaluate(
                                 """
@@ -222,8 +305,52 @@ def control_video_in_iframe(page, volume):
                             
                             ic(f"嵌套iframe {i+1} 中的视频开始播放")
                             
+                            # 如果需要全屏播放
+                            if fullscreen:
+                                try:
+                                    # 尝试找到全屏按钮并点击
+                                    fullscreen_selectors = [
+                                        ".vjs-fullscreen-control",   # VideoJS全屏按钮
+                                        "button.fullscreen",         # 常见全屏按钮
+                                        "[title='全屏']",            # 带全屏标题的元素
+                                        "[aria-label='全屏']",       # 带全屏标签的元素
+                                        ".fullscreen-btn",           # 全屏按钮类
+                                        ".fullscreen-button"         # 另一种全屏按钮类
+                                    ]
+                                    
+                                    fullscreen_button = None
+                                    for fs_selector in fullscreen_selectors:
+                                        fs_button = nested_iframe_locator.locator(fs_selector)
+                                        if fs_button.count() > 0 and fs_button.is_visible():
+                                            fullscreen_button = fs_button
+                                            break
+                                    
+                                    if fullscreen_button:
+                                        ic("找到全屏按钮，点击进入全屏模式")
+                                        fullscreen_button.click()
+                                    else:
+                                        # 如果找不到全屏按钮，尝试使用JavaScript请求全屏
+                                        ic("未找到全屏按钮，尝试使用JavaScript请求全屏")
+                                        page.evaluate("""
+                                            (video) => {
+                                                try {
+                                                    if (video.requestFullscreen) {
+                                                        video.requestFullscreen();
+                                                    } else if (video.webkitRequestFullscreen) { /* Safari */
+                                                        video.webkitRequestFullscreen();
+                                                    } else if (video.msRequestFullscreen) { /* IE11 */
+                                                        video.msRequestFullscreen();
+                                                    }
+                                                } catch(e) {
+                                                    console.log("全屏请求失败:", e);
+                                                }
+                                            }
+                                        """, video_element_handle)
+                                except Exception as e:
+                                    ic(f"请求全屏模式时出错: {str(e)}")
+                            
                             # 等待视频播放完成
-                            wait_for_video_completion(page, iframe_locator=nested_iframe_locator)
+                            wait_for_video_completion(page, iframe_locator=nested_iframe_locator, fullscreen=fullscreen)
                             videos_played += 1
                             break  # 找到并播放了这个iframe中的视频，继续下一个iframe
                     except Exception as e:
@@ -252,6 +379,7 @@ def wait_for_video_completion(
     start_time=None,
     iframe_index=0,
     iframe_locator=None,
+    fullscreen=False,
 ):
     video_start_time = time.time()
     last_time = 0.0
@@ -300,6 +428,23 @@ def wait_for_video_completion(
 
             if ended:
                 log_status("播放完成")
+                # 如果是全屏模式，尝试退出全屏
+                if fullscreen:
+                    try:
+                        page1.evaluate("""
+                            () => {
+                                if (document.exitFullscreen) {
+                                    document.exitFullscreen();
+                                } else if (document.webkitExitFullscreen) { /* Safari */
+                                    document.webkitExitFullscreen();
+                                } else if (document.msExitFullscreen) { /* IE11 */
+                                    document.msExitFullscreen();
+                                }
+                            }
+                        """)
+                        ic("已退出全屏模式")
+                    except Exception as e:
+                        ic(f"退出全屏模式时出错: {str(e)}")
                 return True
 
             if abs(current_time - last_time) < 0.1:
@@ -328,7 +473,7 @@ def wait_for_video_completion(
             return False
 
 
-def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
+def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fullscreen: bool = False) -> None:
     """
     运行超星自动播放（原始接口，需要提供playwright实例）
     
@@ -337,6 +482,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0) ->
         subject: 课程名称
         volume: 音量大小，默认为1
         shutdown_after: 播放多少分钟后关机，0表示不关机
+        fullscreen: 是否全屏播放视频，默认为False
     """
     start_time = time.time()
     shutdown_scheduled = False
@@ -421,8 +567,14 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0) ->
             article.wait_for()
             article.click()
 
+            # 等待页面加载
+            page1.wait_for_load_state("load")
+            
+            # 先滚动侧边栏中的高亮项到中央
+            scroll_active_item_to_center(page1)
+            
             # 控制视频播放
-            if control_video_in_iframe(page1, volume):
+            if control_video_in_iframe(page1, volume, fullscreen):
                 # 等待视频播放完成，传入关机参数
                 result = wait_for_video_completion(
                     page1, shutdown_after=shutdown_after, start_time=start_time
@@ -525,7 +677,7 @@ def do_login(page):
         raise
 
 
-def run_chaoxing(subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
+def run_chaoxing(subject: str, volume: float = 1, shutdown_after: int = 0, fullscreen: bool = False) -> None:
     """
     运行超星自动播放（简化接口，自动管理playwright实例）
     
@@ -533,11 +685,12 @@ def run_chaoxing(subject: str, volume: float = 1, shutdown_after: int = 0) -> No
         subject: 课程名称
         volume: 音量大小，默认为1
         shutdown_after: 播放多少分钟后关机，0表示不关机
+        fullscreen: 是否全屏播放视频，默认为False
     """
     from playwright.sync_api import sync_playwright
     
     with sync_playwright() as playwright:
-        run(playwright, subject, volume, shutdown_after)
+        run(playwright, subject, volume, shutdown_after, fullscreen)
 
 
 def main():
@@ -551,12 +704,13 @@ def main():
     parser.add_argument('subject', type=str, help='课程名称')
     parser.add_argument('volume', type=float, nargs='?', default=1, help='音量大小，0-1之间，默认为1')
     parser.add_argument('shutdown', type=int, nargs='?', default=0, help='播放多少分钟后关机，0表示不关机')
+    parser.add_argument('--fullscreen', '-f', action='store_true', help='全屏播放视频')
     
     # 解析命令行参数
     args = parser.parse_args()
     
     # 使用简化版接口
-    run_chaoxing(args.subject, args.volume, args.shutdown)
+    run_chaoxing(args.subject, args.volume, args.shutdown, args.fullscreen)
 
 
 if __name__ == "__main__":
