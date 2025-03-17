@@ -7,6 +7,7 @@ import time
 from random import uniform
 import os
 import sys
+import threading
 
 # 配置logger
 logger.remove()  # 移除默认处理器
@@ -401,6 +402,7 @@ def wait_for_video_completion(
     stuck_count = 0
     shutdown_scheduled = False
     video_completed = False  # 新增标志，用于跟踪视频是否已完成
+    last_check_time = time.time()  # 记录上次检查时间，用于防止卡死
 
     def log_status(message: str) -> None:
         iframe_info = f"iframe {iframe_index+1}" if iframe_index is not None else ""
@@ -415,6 +417,29 @@ def wait_for_video_completion(
 
     while True:
         try:
+            # 检查是否卡死（如果超过30秒没有成功检查视频状态）
+            current_time = time.time()
+            if current_time - last_check_time > 30:
+                logger.warning("视频状态检查可能卡死，尝试恢复...")
+                # 尝试刷新页面或其他恢复操作
+                try:
+                    if fullscreen:
+                        # 尝试退出全屏
+                        page1.evaluate("""
+                            () => {
+                                if (document.exitFullscreen) {
+                                    document.exitFullscreen();
+                                } else if (document.webkitExitFullscreen) {
+                                    document.webkitExitFullscreen();
+                                } else if (document.msExitFullscreen) {
+                                    document.msExitFullscreen();
+                                }
+                            }
+                        """)
+                except:
+                    pass
+                return False  # 返回失败，让外层函数处理
+
             # 检查是否需要关机
             if shutdown_after > 0 and start_time:
                 elapsed_minutes = (time.time() - start_time) / 60
@@ -422,8 +447,24 @@ def wait_for_video_completion(
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
                     os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
                     shutdown_scheduled = True
-                    input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
-                    os.system("shutdown /s /t 0")  # 立即关机
+                    try:
+                        # 设置超时，防止input阻塞
+                        def shutdown_after_timeout():
+                            time.sleep(30)  # 30秒后自动关机
+                            logger.info("等待输入超时，执行关机...")
+                            os.system("shutdown /s /t 0")
+                        
+                        timer = threading.Timer(30, shutdown_after_timeout)
+                        timer.daemon = True  # 设置为守护线程，这样主程序退出时它也会退出
+                        timer.start()
+                        
+                        input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
+                        
+                        # 如果用户输入了，取消定时器
+                        timer.cancel()
+                        os.system("shutdown /s /t 0")  # 立即关机
+                    except:
+                        os.system("shutdown /s /t 0")  # 出错时也立即关机
                     return False
 
             # 如果视频已经标记为完成，直接返回成功
@@ -436,7 +477,23 @@ def wait_for_video_completion(
                 if iframe_locator
                 else page1.frame_locator("#iframe").frame_locator("iframe").first
             )
-            success, status = check_video_status(target_locator)
+            
+            # 使用超时机制而不是多线程
+            try:
+                # 设置较短的超时时间
+                page1.set_default_timeout(5000)  # 5秒超时
+                success, status = check_video_status(target_locator)
+                # 恢复默认超时时间
+                page1.set_default_timeout(30000)  # 恢复为30秒
+                last_check_time = time.time()  # 更新最后检查时间
+            except Exception as e:
+                logger.warning(f"视频状态检查出错: {str(e)}")
+                # 如果之前已经检测到视频接近完成，则认为是正常结束
+                if last_time > 0 and stuck_count == 0:
+                    logger.debug("视频可能已经播放完成，但状态检查出错")
+                    video_completed = True
+                    return True
+                return False
 
             if not success:
                 log_status(f"检查失败: {status}")
@@ -500,7 +557,13 @@ def wait_for_video_completion(
                 progress = (current_time / duration) * 100
                 log_status(f"播放进度: {progress:.1f}%")
 
-            time.sleep(10)
+            # 使用更短的睡眠时间，减少卡死风险
+            for _ in range(5):  # 分5次睡眠，每次2秒，总共10秒
+                time.sleep(2)
+                # 检查是否需要提前退出循环
+                if time.time() - video_start_time > timeout:
+                    log_status("播放超时")
+                    return False
 
         except Exception as e:
             log_status(f"发生错误: {str(e)}")
@@ -706,7 +769,26 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                     except Exception as e2:
                         logger.debug(f"重新导航失败: {str(e2)}")
 
-        input("Press Enter to end...")
+        # 使用带超时的输入，防止程序卡在这里
+        logger.info("所有视频播放完成，按Enter键退出或等待30秒自动退出")
+        try:
+            # 创建一个事件用于通知线程退出
+            exit_event = threading.Event()
+            
+            # 创建一个线程来处理输入
+            def wait_for_input():
+                input("按Enter键退出...")
+                exit_event.set()  # 设置事件，通知主线程继续
+            
+            input_thread = threading.Thread(target=wait_for_input)
+            input_thread.daemon = True  # 设置为守护线程
+            input_thread.start()
+            
+            # 等待输入或超时（30秒）
+            exit_event.wait(30)
+            logger.info("程序退出")
+        except Exception as e:
+            logger.debug(f"等待用户输入时出错: {str(e)}")
 
     except KeyboardInterrupt:
         print("\n" + "="*50)
