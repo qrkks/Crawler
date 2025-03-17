@@ -2,20 +2,30 @@ from playwright.sync_api import Playwright
 from pathlib import Path
 from decouple import config
 from loguru import logger
-from icecream import ic
 import datetime
 import time
 from random import uniform
 import os
+import sys
 
-ic.configureOutput(
-    prefix=lambda: f"{datetime.datetime.now()}|",
-    includeContext=True,
+# 配置logger
+logger.remove()  # 移除默认处理器
+logger.add(
+    sys.stdout,
+    format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+    level="DEBUG"
+)
+logger.add(
+    "chaoxing.log",
+    rotation="5 MB",
+    retention="10 days",
+    format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} - {message}",
+    level="DEBUG"
 )
 
 script_path = Path(__file__).parent
 storage_state_path = script_path / "state/chaoxing_state.json"
-ic(__file__, script_path, storage_state_path)
+logger.debug(f"Script path: {__file__}, Storage path: {storage_state_path}")
 
 # first_iframe_locator: Any = None
 # second_iframe_locator: Any = None
@@ -74,7 +84,7 @@ def scroll_active_item_to_center(page1):
         for selector in sidebar_selectors:
             sidebar = page1.locator(selector)
             if sidebar.count() > 0 and sidebar.is_visible():
-                ic(f"找到侧边栏: {selector}")
+                logger.debug(f"找到侧边栏: {selector}")
                 
                 # 尝试查找高亮/当前项
                 active_selectors = [
@@ -98,7 +108,7 @@ def scroll_active_item_to_center(page1):
                     if active_items.count() > 0:
                         active_item = active_items.first
                         if active_item.is_visible():
-                            ic(f"找到高亮项: {full_selector}")
+                            logger.debug(f"找到高亮项: {full_selector}")
                             
                             # 滚动到元素中央
                             active_item.scroll_into_view_if_needed()
@@ -120,17 +130,62 @@ def scroll_active_item_to_center(page1):
                                 }
                             """, active_item.element_handle())
                             
-                            ic("已将高亮项滚动到视口中央")
+                            logger.debug("已将高亮项滚动到视口中央")
                             return True
                 
-                ic(f"在侧边栏 {selector} 中未找到高亮项")
+                logger.debug(f"在侧边栏 {selector} 中未找到高亮项")
         
-        ic("未找到可见的侧边栏或高亮项")
+        logger.debug("未找到可见的侧边栏或高亮项")
         return False
         
     except Exception as e:
-        ic(f"滚动侧边栏高亮项到中央时出错: {str(e)}")
+        logger.debug(f"滚动侧边栏高亮项到中央时出错: {str(e)}")
         return False
+
+
+def try_fullscreen(page, iframe_locator, video_element, video_element_handle):
+    """尝试将视频切换到全屏模式"""
+    try:
+        # 尝试找到全屏按钮并点击
+        fullscreen_selectors = [
+            ".vjs-fullscreen-control",   # VideoJS全屏按钮
+            "button.fullscreen",         # 常见全屏按钮
+            "[title='全屏']",            # 带全屏标题的元素
+            "[aria-label='全屏']",       # 带全屏标签的元素
+            ".fullscreen-btn",           # 全屏按钮类
+            ".fullscreen-button"         # 另一种全屏按钮类
+        ]
+        
+        fullscreen_button = None
+        for fs_selector in fullscreen_selectors:
+            fs_button = iframe_locator.locator(fs_selector)
+            if fs_button.count() > 0 and fs_button.is_visible():
+                fullscreen_button = fs_button
+                break
+        
+        if fullscreen_button:
+            logger.debug("找到全屏按钮，点击进入全屏模式")
+            fullscreen_button.click()
+        else:
+            # 如果找不到全屏按钮，尝试使用JavaScript请求全屏
+            logger.debug("未找到全屏按钮，尝试使用JavaScript请求全屏")
+            page.evaluate("""
+                (video) => {
+                    try {
+                        if (video.requestFullscreen) {
+                            video.requestFullscreen();
+                        } else if (video.webkitRequestFullscreen) { /* Safari */
+                            video.webkitRequestFullscreen();
+                        } else if (video.msRequestFullscreen) { /* IE11 */
+                            video.msRequestFullscreen();
+                        }
+                    } catch(e) {
+                        console.log("全屏请求失败:", e);
+                    }
+                }
+            """, video_element_handle)
+    except Exception as e:
+        logger.debug(f"请求全屏模式时出错: {str(e)}")
 
 
 def control_video_in_iframe(page, volume, fullscreen=False):
@@ -149,18 +204,18 @@ def control_video_in_iframe(page, volume, fullscreen=False):
         for pattern in iframe_patterns:
             try:
                 if page.locator(pattern).count() > 0:
-                    ic(f"找到匹配的iframe模式: {pattern}")
+                    logger.debug(f"找到匹配的iframe模式: {pattern}")
                     first_iframe = pattern
                     break
             except Exception:
                 continue
 
         if not first_iframe:
-            ic("无法找到匹配的iframe模式")
+            logger.debug("无法找到匹配的iframe模式")
 
             # 尝试直接查找视频元素
             if page.locator("video").count() > 0:
-                ic("在主页面找到视频元素")
+                logger.debug("在主页面找到视频元素")
                 video_element = page.locator("video").first
 
                 # 播放主页面视频
@@ -178,7 +233,7 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                     [video_element_handle, volume],
                 )
 
-                ic("主页面视频开始播放")
+                logger.debug("主页面视频开始播放")
                 wait_for_video_completion(page, fullscreen=fullscreen)
                 return True
 
@@ -199,7 +254,7 @@ def control_video_in_iframe(page, volume, fullscreen=False):
         for selector in video_selectors:
             try:
                 if first_iframe_locator.locator(selector).count() > 0:
-                    ic(f"在第一层iframe中找到视频: {selector}")
+                    logger.debug(f"在第一层iframe中找到视频: {selector}")
                     video_element = first_iframe_locator.locator(selector).first
 
                     # 将视频元素滚动到视口中间
@@ -235,12 +290,12 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                         [video_element_handle, volume],
                     )
 
-                    ic("第一层iframe中的视频开始播放")
+                    logger.debug("第一层iframe中的视频开始播放")
                     wait_for_video_completion(page, iframe_locator=first_iframe_locator, fullscreen=fullscreen)
                     first_level_video_found = True
                     break
             except Exception as e:
-                ic(f"检查第一层iframe中的视频时出错: {str(e)}")
+                logger.debug(f"检查第一层iframe中的视频时出错: {str(e)}")
                 continue
 
         if first_level_video_found:
@@ -250,12 +305,12 @@ def control_video_in_iframe(page, volume, fullscreen=False):
         nested_iframe_count = 0
         try:
             nested_iframe_count = first_iframe_locator.locator("iframe").count()
-            ic(f"找到 {nested_iframe_count} 个嵌套iframe")
+            logger.debug(f"找到 {nested_iframe_count} 个嵌套iframe")
         except Exception as e:
-            ic(f"检查嵌套iframe时出错: {str(e)}")
+            logger.debug(f"检查嵌套iframe时出错: {str(e)}")
 
         if nested_iframe_count == 0:
-            ic("没有找到嵌套的iframe，也没有在第一层iframe中找到视频")
+            logger.debug("没有找到嵌套的iframe，也没有在第一层iframe中找到视频")
             return False
 
         # 遍历嵌套的iframe，播放所有找到的视频
@@ -268,7 +323,7 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                 for selector in video_selectors:
                     try:
                         if nested_iframe_locator.locator(selector).is_visible(timeout=3000):
-                            ic(f"在嵌套iframe {i+1} 中找到视频: {selector}")
+                            logger.debug(f"在嵌套iframe {i+1} 中找到视频: {selector}")
                             video_element = nested_iframe_locator.locator(selector)
                             
                             # 将视频元素滚动到视口中间
@@ -303,72 +358,32 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                                 [video_element_handle, volume],
                             )
                             
-                            ic(f"嵌套iframe {i+1} 中的视频开始播放")
+                            logger.debug(f"嵌套iframe {i+1} 中的视频开始播放")
                             
                             # 如果需要全屏播放
                             if fullscreen:
-                                try:
-                                    # 尝试找到全屏按钮并点击
-                                    fullscreen_selectors = [
-                                        ".vjs-fullscreen-control",   # VideoJS全屏按钮
-                                        "button.fullscreen",         # 常见全屏按钮
-                                        "[title='全屏']",            # 带全屏标题的元素
-                                        "[aria-label='全屏']",       # 带全屏标签的元素
-                                        ".fullscreen-btn",           # 全屏按钮类
-                                        ".fullscreen-button"         # 另一种全屏按钮类
-                                    ]
-                                    
-                                    fullscreen_button = None
-                                    for fs_selector in fullscreen_selectors:
-                                        fs_button = nested_iframe_locator.locator(fs_selector)
-                                        if fs_button.count() > 0 and fs_button.is_visible():
-                                            fullscreen_button = fs_button
-                                            break
-                                    
-                                    if fullscreen_button:
-                                        ic("找到全屏按钮，点击进入全屏模式")
-                                        fullscreen_button.click()
-                                    else:
-                                        # 如果找不到全屏按钮，尝试使用JavaScript请求全屏
-                                        ic("未找到全屏按钮，尝试使用JavaScript请求全屏")
-                                        page.evaluate("""
-                                            (video) => {
-                                                try {
-                                                    if (video.requestFullscreen) {
-                                                        video.requestFullscreen();
-                                                    } else if (video.webkitRequestFullscreen) { /* Safari */
-                                                        video.webkitRequestFullscreen();
-                                                    } else if (video.msRequestFullscreen) { /* IE11 */
-                                                        video.msRequestFullscreen();
-                                                    }
-                                                } catch(e) {
-                                                    console.log("全屏请求失败:", e);
-                                                }
-                                            }
-                                        """, video_element_handle)
-                                except Exception as e:
-                                    ic(f"请求全屏模式时出错: {str(e)}")
+                                try_fullscreen(page, nested_iframe_locator, video_element, video_element_handle)
                             
                             # 等待视频播放完成
                             wait_for_video_completion(page, iframe_locator=nested_iframe_locator, fullscreen=fullscreen)
                             videos_played += 1
                             break  # 找到并播放了这个iframe中的视频，继续下一个iframe
                     except Exception as e:
-                        ic(f"在嵌套iframe {i+1} 中处理视频选择器 {selector} 时出错: {str(e)}")
+                        logger.debug(f"在嵌套iframe {i+1} 中处理视频选择器 {selector} 时出错: {str(e)}")
                         continue
             except Exception as e:
-                ic(f"处理嵌套iframe {i+1} 时出错: {str(e)}")
+                logger.debug(f"处理嵌套iframe {i+1} 时出错: {str(e)}")
                 continue
 
         if videos_played > 0:
-            ic(f"成功播放了 {videos_played} 个视频")
+            logger.debug(f"成功播放了 {videos_played} 个视频")
             return True
         else:
-            ic("在所有iframe中都没有找到可播放的视频")
+            logger.debug("在所有iframe中都没有找到可播放的视频")
             return False
 
     except Exception as e:
-        ic(f"视频控制初始化失败: {str(e)}")
+        logger.debug(f"视频控制初始化失败: {str(e)}")
         return False
 
 
@@ -385,6 +400,7 @@ def wait_for_video_completion(
     last_time = 0.0
     stuck_count = 0
     shutdown_scheduled = False
+    video_completed = False  # 新增标志，用于跟踪视频是否已完成
 
     def log_status(message: str) -> None:
         iframe_info = f"iframe {iframe_index+1}" if iframe_index is not None else ""
@@ -410,6 +426,10 @@ def wait_for_video_completion(
                     os.system("shutdown /s /t 0")  # 立即关机
                     return False
 
+            # 如果视频已经标记为完成，直接返回成功
+            if video_completed:
+                return True
+
             # 获取视频状态
             target_locator = (
                 iframe_locator
@@ -420,6 +440,11 @@ def wait_for_video_completion(
 
             if not success:
                 log_status(f"检查失败: {status}")
+                # 如果之前已经检测到视频接近完成，则认为是正常结束
+                if last_time > 0 and stuck_count == 0:
+                    logger.debug("视频可能已经播放完成，但无法检测到状态")
+                    video_completed = True
+                    return True
                 return False
 
             ended = bool(status.get("ended", False))  # type: ignore
@@ -442,10 +467,19 @@ def wait_for_video_completion(
                                 }
                             }
                         """)
-                        ic("已退出全屏模式")
+                        logger.debug("已退出全屏模式")
                     except Exception as e:
-                        ic(f"退出全屏模式时出错: {str(e)}")
+                        logger.debug(f"退出全屏模式时出错: {str(e)}")
+                video_completed = True
                 return True
+
+            # 检查视频是否接近完成（超过95%）
+            if duration > 0 and current_time > 0:
+                progress = (current_time / duration) * 100
+                if progress > 95:
+                    logger.debug(f"视频接近完成: {progress:.1f}%")
+                    # 标记为接近完成状态，如果后续检查失败可能是因为页面已经跳转
+                    stuck_count = 0
 
             if abs(current_time - last_time) < 0.1:
                 stuck_count += 1
@@ -470,6 +504,22 @@ def wait_for_video_completion(
 
         except Exception as e:
             log_status(f"发生错误: {str(e)}")
+            # 如果是全屏模式，确保退出全屏
+            if fullscreen:
+                try:
+                    page1.evaluate("""
+                        () => {
+                            if (document.exitFullscreen) {
+                                document.exitFullscreen();
+                            } else if (document.webkitExitFullscreen) {
+                                document.webkitExitFullscreen();
+                            } else if (document.msExitFullscreen) {
+                                document.msExitFullscreen();
+                            }
+                        }
+                    """)
+                except:
+                    pass
             return False
 
 
@@ -550,14 +600,14 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                 '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
             )
 
-            ic(f"还有{(total_article:=articles.count())}节课")
+            logger.debug(f"还有{(total_article:=articles.count())}节课")
 
             if total_article == 0:
-                ic("没有更多文章了")
+                logger.debug("没有更多文章了")
                 break  # 如果没有更多文章，退出循环
 
             # if count_of_articles > number_of_articles:
-            #     ic("已经播放了指定数量的课程了")
+            #     logger.debug("已经播放了指定数量的课程了")
             #     break
 
             # 获取第一个文章并点击
@@ -577,7 +627,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
             if control_video_in_iframe(page1, volume, fullscreen):
                 # 等待视频播放完成，传入关机参数
                 result = wait_for_video_completion(
-                    page1, shutdown_after=shutdown_after, start_time=start_time
+                    page1, shutdown_after=shutdown_after, start_time=start_time, fullscreen=fullscreen
                 )
                 if result is False:
                     # 检查是否是因为关机而返回
@@ -586,19 +636,75 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                         # 可能是关机触发的返回
                         return
                     else:
-                        ic("视频播放异常，跳过当前视频")
+                        logger.debug("视频播放异常，尝试继续处理下一个视频")
+                        # 即使视频播放异常，也尝试点击"回到课程"按钮
+                        try:
+                            # 先尝试刷新页面
+                            page1.reload()
+                            page1.wait_for_load_state("load", timeout=10000)
+                            
+                            # 尝试点击"回到课程"按钮
+                            if page1.locator("text=回到课程").is_visible(timeout=5000):
+                                page1.locator("text=回到课程").click()
+                                page1.wait_for_load_state("load")
+                                logger.debug("成功返回课程列表")
+                                continue  # 继续处理下一个视频
+                        except Exception as e:
+                            logger.debug(f"尝试恢复失败: {str(e)}")
+                            # 如果恢复失败，尝试重新加载课程页面
+                            try:
+                                page1.goto(page1.url)
+                                page1.wait_for_load_state("load", timeout=10000)
+                                logger.debug("已重新加载页面")
+                                continue  # 继续处理下一个视频
+                            except Exception as e2:
+                                logger.debug(f"重新加载页面失败: {str(e2)}")
             else:
-                ic("视频控制失败，跳过当前视频")
+                logger.debug("视频控制失败，跳过当前视频")
 
             # 点击回到课程按钮
             try:
-                page1.locator("text=回到课程").wait_for(state="visible", timeout=5000)
-                page1.locator("text=回到课程").click()
-                page1.wait_for_load_state("load")
+                # 增加等待时间，确保页面加载完成
+                page1.wait_for_load_state("networkidle", timeout=10000)
+                
+                # 尝试多种可能的"回到课程"按钮选择器
+                back_selectors = [
+                    "text=回到课程",
+                    "a:has-text('回到课程')",
+                    "button:has-text('回到课程')",
+                    "[title='回到课程']",
+                    ".backBtn",
+                    ".back-btn"
+                ]
+                
+                for selector in back_selectors:
+                    try:
+                        if page1.locator(selector).is_visible(timeout=2000):
+                            logger.debug(f"找到返回按钮: {selector}")
+                            page1.locator(selector).click()
+                            page1.wait_for_load_state("load")
+                            break
+                    except Exception:
+                        continue
+                else:
+                    # 如果没有找到返回按钮，尝试刷新页面
+                    logger.debug("未找到返回按钮，尝试刷新页面")
+                    page1.reload()
+                    page1.wait_for_load_state("load")
             except Exception as e:
-                ic(f"返回课程列表失败: {str(e)}")
+                logger.debug(f"返回课程列表失败: {str(e)}")
                 # 尝试刷新页面
-                page1.reload()
+                try:
+                    page1.reload()
+                    page1.wait_for_load_state("load", timeout=10000)
+                except Exception:
+                    # 如果刷新也失败，尝试重新导航到当前URL
+                    try:
+                        current_url = page1.url
+                        page1.goto(current_url)
+                        page1.wait_for_load_state("load", timeout=10000)
+                    except Exception as e2:
+                        logger.debug(f"重新导航失败: {str(e2)}")
 
         input("Press Enter to end...")
 
@@ -698,6 +804,8 @@ def main():
     主函数，用于命令行调用
     """
     import argparse
+    import sys
+    from playwright.sync_api import sync_playwright
     
     # 创建命令行参数解析器
     parser = argparse.ArgumentParser(description='超星学习通自动播放视频')
