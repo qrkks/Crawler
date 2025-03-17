@@ -83,14 +83,13 @@ def control_video_in_iframe(page, volume):
 
 
 def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=None):
+    video_start_time = time.time()
     last_time = 0.0
     stuck_count = 0
-    video_start_time = time.time()  # 视频开始时间
+    shutdown_scheduled = False
     
     def log_status(message: str) -> None:
-        """统一的日志输出格式"""
         if shutdown_after > 0 and start_time:
-            # 计算距离关机还有多少分钟
             elapsed_minutes = (time.time() - start_time) / 60
             remaining_minutes = shutdown_after - elapsed_minutes
             logger.info(f"视频状态 | {message} | 距离关机还有 {remaining_minutes:.1f} 分钟")
@@ -99,6 +98,18 @@ def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=
     
     while True:
         try:
+            # 检查是否需要关机
+            if shutdown_after > 0 and start_time:
+                elapsed_minutes = (time.time() - start_time) / 60
+                if elapsed_minutes >= shutdown_after:
+                    logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
+                    os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
+                    shutdown_scheduled = True
+                    input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
+                    os.system("shutdown /s /t 0")  # 立即关机
+                    return False
+            
+            # 获取视频状态
             success, status = check_video_status(page1.frame_locator("#iframe").frame_locator("iframe").first)
             
             if not success:
@@ -197,17 +208,17 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
 
         count_of_articles = 0
         while True:
-            # 检查是否需要关机
+            # 检查是否需要关机（主循环中的检查）
             if shutdown_after > 0:
                 elapsed_minutes = (time.time() - start_time) / 60
                 if elapsed_minutes >= shutdown_after:
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
-                    os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
-                    shutdown_scheduled = True  # 标记已经设置了关机
+                    os.system("shutdown /s /t 60")
+                    shutdown_scheduled = True
                     input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
-                    os.system("shutdown /s /t 0")  # 立即关机
+                    os.system("shutdown /s /t 0")
                     return
-                    
+            
             count_of_articles += 1
             # 重新获取文章列表
             articles = page1.locator(
@@ -235,8 +246,15 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
             # 控制视频播放
             if control_video_in_iframe(page1, volume):
                 # 等待视频播放完成，传入关机参数
-                if not wait_for_video_completion(page1, shutdown_after=shutdown_after, start_time=start_time):
-                    ic("视频播放异常，跳过当前视频")
+                result = wait_for_video_completion(page1, shutdown_after=shutdown_after, start_time=start_time)
+                if result is False:
+                    # 检查是否是因为关机而返回
+                    elapsed_minutes = (time.time() - start_time) / 60
+                    if elapsed_minutes >= shutdown_after:
+                        # 可能是关机触发的返回
+                        return
+                    else:
+                        ic("视频播放异常，跳过当前视频")
             else:
                 ic("视频控制失败，跳过当前视频")
 
