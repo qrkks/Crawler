@@ -28,9 +28,10 @@ def check_video_status(iframe_locator):
         video = iframe_locator.locator("#video_html5_api")
         if not video.is_visible():
             return False, "视频元素不可见"
-        
+
         # 检查视频状态
-        status: dict = video.evaluate("""
+        status: dict = video.evaluate(
+            """
             (video) => {
                 return {
                     currentTime: video.currentTime,
@@ -40,8 +41,9 @@ def check_video_status(iframe_locator):
                     readyState: video.readyState
                 };
             }
-        """)
-        
+        """
+        )
+
         return True, status
     except Exception as e:
         return False, f"检查视频状态出错: {str(e)}"
@@ -49,53 +51,224 @@ def check_video_status(iframe_locator):
 
 def control_video_in_iframe(page, volume):
     try:
-        first_iframe_locator = page.frame_locator("#iframe")
-        # 使用更灵活的选择器
-        second_iframe_locator = first_iframe_locator.frame_locator("iframe").first
+        # 先等待页面加载完成
+        page.wait_for_load_state("networkidle", timeout=15000)  # 增加超时时间
 
-        # 等待视频元素加载，设置超时时间
-        video_element = second_iframe_locator.locator("#video_html5_api")
-        video_element.wait_for(timeout=10000)  # 10秒超时
+        # 检查页面结构，尝试不同的选择器模式
+        iframe_patterns = [
+            "#iframe",  # 标准模式
+            "iframe",  # 直接iframe
+            ".ans-job-finished",  # 超星常用的一个容器类
+        ]
 
-        video_element_handle = video_element.element_handle()
+        first_iframe = None
+        for pattern in iframe_patterns:
+            try:
+                if page.locator(pattern).count() > 0:
+                    ic(f"找到匹配的iframe模式: {pattern}")
+                    first_iframe = pattern
+                    break
+            except Exception:
+                continue
 
-        # 初始化视频
-        page.evaluate(
-            """
-            ([video,volume]) => {
-                video.play();
-                video.volume = volume;
-                // 确保视频不会自动暂停
-                video.addEventListener('pause', function() {
-                    if (!video.ended) video.play();
-                });
-            }
-        """,
-            [video_element_handle, volume],
-        )
+        if not first_iframe:
+            ic("无法找到匹配的iframe模式")
 
-        ic("视频开始播放")
-        return True
+            # 尝试直接查找视频元素
+            if page.locator("video").count() > 0:
+                ic("在主页面找到视频元素")
+                video_element = page.locator("video").first
+
+                # 播放主页面视频
+                video_element_handle = video_element.element_handle()
+                page.evaluate(
+                    """
+                    ([video,volume]) => {
+                        video.play();
+                        video.volume = volume;
+                        video.addEventListener('pause', function() {
+                            if (!video.ended) video.play();
+                        });
+                    }
+                    """,
+                    [video_element_handle, volume],
+                )
+
+                ic("主页面视频开始播放")
+                wait_for_video_completion(page)
+                return True
+
+            return False
+
+        # 使用找到的模式获取iframe
+        first_iframe_locator = page.frame_locator(first_iframe)
+
+        # 尝试查找视频元素，可能在第一层iframe或嵌套的iframe中
+        video_selectors = [
+            "#video_html5_api",  # 标准视频选择器
+            "video",  # 通用视频标签
+            ".vjs-tech",  # 另一种常见的视频类
+        ]
+
+        # 首先检查第一层iframe中是否有视频
+        first_level_video_found = False
+        for selector in video_selectors:
+            try:
+                if first_iframe_locator.locator(selector).count() > 0:
+                    ic(f"在第一层iframe中找到视频: {selector}")
+                    video_element = first_iframe_locator.locator(selector).first
+
+                    # 将视频元素滚动到视口中间
+                    video_element.scroll_into_view_if_needed()
+                    
+                    # 额外确保视频在视口中间
+                    page.evaluate("""
+                        (element) => {
+                            // 滚动到元素位置
+                            element.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'center',     // 垂直居中
+                                inline: 'center'     // 水平居中
+                            });
+                        }
+                    """, video_element.element_handle())
+                    
+                    # 等待滚动完成
+                    time.sleep(1)
+                    
+                    # 继续播放视频
+                    video_element_handle = video_element.element_handle()
+                    page.evaluate(
+                        """
+                        ([video,volume]) => {
+                            video.play();
+                            video.volume = volume;
+                            video.addEventListener('pause', function() {
+                                if (!video.ended) video.play();
+                            });
+                        }
+                        """,
+                        [video_element_handle, volume],
+                    )
+
+                    ic("第一层iframe中的视频开始播放")
+                    wait_for_video_completion(page, iframe_locator=first_iframe_locator)
+                    first_level_video_found = True
+                    break
+            except Exception as e:
+                ic(f"检查第一层iframe中的视频时出错: {str(e)}")
+                continue
+
+        if first_level_video_found:
+            return True
+
+        # 检查是否有嵌套的iframe
+        nested_iframe_count = 0
+        try:
+            nested_iframe_count = first_iframe_locator.locator("iframe").count()
+            ic(f"找到 {nested_iframe_count} 个嵌套iframe")
+        except Exception as e:
+            ic(f"检查嵌套iframe时出错: {str(e)}")
+
+        if nested_iframe_count == 0:
+            ic("没有找到嵌套的iframe，也没有在第一层iframe中找到视频")
+            return False
+
+        # 遍历嵌套的iframe，播放所有找到的视频
+        videos_played = 0
+        for i in range(nested_iframe_count):
+            try:
+                nested_iframe_locator = first_iframe_locator.frame_locator(f"iframe >> nth={i}")
+                
+                # 检查这个嵌套iframe中是否有视频
+                for selector in video_selectors:
+                    try:
+                        if nested_iframe_locator.locator(selector).is_visible(timeout=3000):
+                            ic(f"在嵌套iframe {i+1} 中找到视频: {selector}")
+                            video_element = nested_iframe_locator.locator(selector)
+                            
+                            # 将视频元素滚动到视口中间
+                            video_element.scroll_into_view_if_needed()
+                            
+                            # 额外确保视频在视口中间
+                            page.evaluate("""
+                                (element) => {
+                                    // 滚动到元素位置
+                                    element.scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'center',     // 垂直居中
+                                        inline: 'center'     // 水平居中
+                                    });
+                                }
+                            """, video_element.element_handle())
+                            
+                            # 等待滚动完成
+                            time.sleep(1)
+                            
+                            # 继续播放视频
+                            video_element_handle = video_element.element_handle()
+                            page.evaluate(
+                                """
+                                ([video,volume]) => {
+                                    video.play();
+                                    video.volume = volume;
+                                    video.addEventListener('pause', function() {
+                                        if (!video.ended) video.play();
+                                    });
+                                }
+                                """,
+                                [video_element_handle, volume],
+                            )
+                            
+                            ic(f"嵌套iframe {i+1} 中的视频开始播放")
+                            
+                            # 等待视频播放完成
+                            wait_for_video_completion(page, iframe_locator=nested_iframe_locator)
+                            videos_played += 1
+                            break  # 找到并播放了这个iframe中的视频，继续下一个iframe
+                    except Exception as e:
+                        ic(f"在嵌套iframe {i+1} 中处理视频选择器 {selector} 时出错: {str(e)}")
+                        continue
+            except Exception as e:
+                ic(f"处理嵌套iframe {i+1} 时出错: {str(e)}")
+                continue
+
+        if videos_played > 0:
+            ic(f"成功播放了 {videos_played} 个视频")
+            return True
+        else:
+            ic("在所有iframe中都没有找到可播放的视频")
+            return False
 
     except Exception as e:
         ic(f"视频控制初始化失败: {str(e)}")
         return False
 
 
-def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=None):
+def wait_for_video_completion(
+    page1,
+    timeout=7200,
+    shutdown_after=0,
+    start_time=None,
+    iframe_index=0,
+    iframe_locator=None,
+):
     video_start_time = time.time()
     last_time = 0.0
     stuck_count = 0
     shutdown_scheduled = False
-    
+
     def log_status(message: str) -> None:
+        iframe_info = f"iframe {iframe_index+1}" if iframe_index is not None else ""
         if shutdown_after > 0 and start_time:
             elapsed_minutes = (time.time() - start_time) / 60
             remaining_minutes = shutdown_after - elapsed_minutes
-            logger.info(f"视频状态 | {message} | 距离关机还有 {remaining_minutes:.1f} 分钟")
+            logger.info(
+                f"视频状态 {iframe_info} | {message} | 距离关机还有 {remaining_minutes:.1f} 分钟"
+            )
         else:
-            logger.info(f"视频状态 | {message}")
-    
+            logger.info(f"视频状态 {iframe_info} | {message}")
+
     while True:
         try:
             # 检查是否需要关机
@@ -108,22 +281,27 @@ def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=
                     input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
                     os.system("shutdown /s /t 0")  # 立即关机
                     return False
-            
+
             # 获取视频状态
-            success, status = check_video_status(page1.frame_locator("#iframe").frame_locator("iframe").first)
-            
+            target_locator = (
+                iframe_locator
+                if iframe_locator
+                else page1.frame_locator("#iframe").frame_locator("iframe").first
+            )
+            success, status = check_video_status(target_locator)
+
             if not success:
                 log_status(f"检查失败: {status}")
                 return False
-            
-            ended = bool(status.get('ended', False)) # type: ignore
-            current_time = float(status.get('currentTime', 0.0)) # type: ignore
-            duration = float(status.get('duration', 0.0)) # type: ignore
-            
+
+            ended = bool(status.get("ended", False))  # type: ignore
+            current_time = float(status.get("currentTime", 0.0))  # type: ignore
+            duration = float(status.get("duration", 0.0))  # type: ignore
+
             if ended:
                 log_status("播放完成")
                 return True
-                
+
             if abs(current_time - last_time) < 0.1:
                 stuck_count += 1
                 if stuck_count >= 3:
@@ -132,27 +310,27 @@ def wait_for_video_completion(page1, timeout=7200, shutdown_after=0, start_time=
                     stuck_count = 0
             else:
                 stuck_count = 0
-                
+
             last_time = current_time
-            
+
             if time.time() - video_start_time > timeout:
                 log_status("播放超时")
                 return False
-                
+
             if duration > 0:
                 progress = (current_time / duration) * 100
                 log_status(f"播放进度: {progress:.1f}%")
-                
+
             time.sleep(10)
-            
+
         except Exception as e:
             log_status(f"发生错误: {str(e)}")
             return False
 
 
-def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
+def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
     """
-    运行超星自动播放
+    运行超星自动播放（原始接口，需要提供playwright实例）
     
     Args:
         playwright: Playwright 实例
@@ -169,7 +347,7 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
             executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
             headless=False,
         )
-        
+
         if storage_state_path.exists():
             context = browser.new_context(storage_state=storage_state_path)
             logger.warning(f"Loaded storage state from {storage_state_path}")
@@ -218,7 +396,7 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
                     input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
                     os.system("shutdown /s /t 0")
                     return
-            
+
             count_of_articles += 1
             # 重新获取文章列表
             articles = page1.locator(
@@ -246,7 +424,9 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
             # 控制视频播放
             if control_video_in_iframe(page1, volume):
                 # 等待视频播放完成，传入关机参数
-                result = wait_for_video_completion(page1, shutdown_after=shutdown_after, start_time=start_time)
+                result = wait_for_video_completion(
+                    page1, shutdown_after=shutdown_after, start_time=start_time
+                )
                 if result is False:
                     # 检查是否是因为关机而返回
                     elapsed_minutes = (time.time() - start_time) / 60
@@ -275,8 +455,10 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
         print("用户中断运行")
         if shutdown_after > 0:
             remaining_minutes = shutdown_after - ((time.time() - start_time) / 60)
-            print(f"已播放 {(time.time() - start_time) / 60:.1f} 分钟，原计划 {shutdown_after} 分钟后关机")
-            
+            print(
+                f"已播放 {(time.time() - start_time) / 60:.1f} 分钟，原计划 {shutdown_after} 分钟后关机"
+            )
+
         if shutdown_scheduled:
             print("检测到关机计划，正在取消关机...")
             cancel_result = os.system("shutdown /a")
@@ -286,9 +468,9 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
                 print("取消关机失败，请手动检查系统是否仍将关机。")
         else:
             print("程序已停止。")
-        print("="*50)
+        print("=" * 50)
         logger.info("用户中断运行")
-        
+
     except Exception as e:
         logger.error(f"运行出错: {str(e)}")
         if shutdown_scheduled:
@@ -296,7 +478,7 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
             os.system("shutdown /a")
             print("关机已取消！")
         raise
-        
+
     finally:
         if shutdown_scheduled:
             try:
@@ -304,13 +486,12 @@ def run(playwright: Playwright, subject: str, volume: float = 1, shutdown_after:
                 os.system("shutdown /a")
             except:
                 pass
-                
+
         # 安全关闭浏览器
         if browser:
             try:
                 browser.close()
             except Exception as e:
-                # 忽略浏览器关闭错误
                 logger.debug(f"关闭浏览器时出错（可以忽略）: {str(e)}")
 
 
@@ -342,3 +523,42 @@ def do_login(page):
     except Exception as e:
         logger.error(f"登录失败: {str(e)}")
         raise
+
+
+def run_chaoxing(subject: str, volume: float = 1, shutdown_after: int = 0) -> None:
+    """
+    运行超星自动播放（简化接口，自动管理playwright实例）
+    
+    Args:
+        subject: 课程名称
+        volume: 音量大小，默认为1
+        shutdown_after: 播放多少分钟后关机，0表示不关机
+    """
+    from playwright.sync_api import sync_playwright
+    
+    with sync_playwright() as playwright:
+        run(playwright, subject, volume, shutdown_after)
+
+
+def main():
+    """
+    主函数，用于命令行调用
+    """
+    import argparse
+    
+    # 创建命令行参数解析器
+    parser = argparse.ArgumentParser(description='超星学习通自动播放视频')
+    parser.add_argument('subject', type=str, help='课程名称')
+    parser.add_argument('volume', type=float, nargs='?', default=1, help='音量大小，0-1之间，默认为1')
+    parser.add_argument('shutdown', type=int, nargs='?', default=0, help='播放多少分钟后关机，0表示不关机')
+    
+    # 解析命令行参数
+    args = parser.parse_args()
+    
+    # 使用简化版接口
+    run_chaoxing(args.subject, args.volume, args.shutdown)
+
+
+if __name__ == "__main__":
+    # 当脚本直接运行时执行main函数
+    main()
