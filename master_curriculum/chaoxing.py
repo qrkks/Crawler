@@ -951,10 +951,10 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                 '//a[.//span[@class="articlename"] and not(.//em[@class="openlock"]) and not(.//span[@title="单元作业"])]'
             )
 
-            logger.debug(f"还有{(total_article:=articles.count())}节课")
+            logger.info(f"还有{(total_article:=articles.count())}节课")
 
             if total_article == 0:
-                logger.debug("没有更多文章了")
+                logger.info("没有更多文章了")
                 break  # 如果没有更多文章，退出循环
 
             # if count_of_articles > number_of_articles:
