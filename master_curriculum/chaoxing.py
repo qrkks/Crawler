@@ -28,6 +28,88 @@ script_path = Path(__file__).parent
 storage_state_path = script_path / "state/chaoxing_state.json"
 logger.debug(f"Script path: {__file__}, Storage path: {storage_state_path}")
 
+# 关机相关常量
+SHUTDOWN_TIMEOUT_SECONDS = 300  # 关机倒计时时间（秒）
+SHUTDOWN_INPUT_CHECK_INTERVAL = 5  # 检查用户输入的间隔（秒）
+SHUTDOWN_COUNTDOWN_INTERVAL = 60  # 显示关机倒计时的间隔（秒）
+
+# 将async_input_with_timeout函数提前定义
+def async_input_with_timeout(prompt, timeout=30, default=None, choices=None):
+    """
+    实现带超时和选项的异步输入。
+    
+    Args:
+        prompt: 提示信息
+        timeout: 超时时间（秒）
+        default: 超时后的默认值
+        choices: 有效的选项列表，例如 ['y', 'n']
+    
+    Returns:
+        用户的输入或超时后的默认值
+    """
+    import msvcrt
+    import threading
+    
+    print(prompt, end='', flush=True)
+    result = [default]  # 使用列表存储结果，以便在线程中修改
+    timer_expired = [False]  # 标记超时状态
+    
+    # 显示剩余时间的线程
+    def show_timer():
+        remaining = timeout
+        while remaining > 0 and not timer_expired[0]:
+            if remaining % 5 == 0 or remaining <= 5:  # 每5秒或最后5秒内每秒显示一次
+                print(f"\r{prompt} (还剩 {remaining} 秒) ", end='', flush=True)
+            time.sleep(1)
+            remaining -= 1
+            
+        if not timer_expired[0]:  # 只有在自然超时时才显示超时信息
+            timer_expired[0] = True
+            print(f"\r{prompt} (已超时，使用默认选项) ", end='', flush=True)
+            time.sleep(0.5)
+            print("\n")
+    
+    # 启动计时器线程
+    timer_thread = threading.Thread(target=show_timer)
+    timer_thread.daemon = True
+    timer_thread.start()
+    
+    # 收集用户输入
+    buffer = []
+    start_time = time.time()
+    
+    while time.time() - start_time < timeout and not timer_expired[0]:
+        if msvcrt.kbhit():
+            char = msvcrt.getch().decode('utf-8', errors='ignore')
+            
+            # 如果设置了choices且只需要单个字符
+            if choices and len(char) == 1 and char.lower() in [c.lower() for c in choices]:
+                print(f"\r{prompt}{char}", flush=True)
+                print()  # 换行
+                result[0] = char.lower()
+                timer_expired[0] = True  # 标记为已完成
+                break
+                
+            # 标准输入处理
+            if char == '\r' or char == '\n':  # 回车键
+                print()  # 换行
+                input_text = ''.join(buffer)
+                if not choices or (input_text and input_text.lower() in [c.lower() for c in choices]):
+                    result[0] = input_text
+                timer_expired[0] = True  # 标记为已完成
+                break
+            elif char == '\b':  # 退格键
+                if buffer:
+                    buffer.pop()
+                    print('\b \b', end='', flush=True)
+            elif ord(char) >= 32:  # 可打印字符
+                buffer.append(char)
+                print(char, end='', flush=True)
+                
+        time.sleep(0.05)  # 减少CPU使用
+    
+    return result[0]
+
 # first_iframe_locator: Any = None
 # second_iframe_locator: Any = None
 
@@ -39,7 +121,7 @@ def check_video_status(iframe_locator):
         video = iframe_locator.locator("#video_html5_api")
         if not video.is_visible():
             return False, "视频元素不可见"
-
+        
         # 检查视频状态
         status: dict = video.evaluate(
             """
@@ -54,7 +136,7 @@ def check_video_status(iframe_locator):
             }
         """
         )
-
+        
         return True, status
     except Exception as e:
         return False, f"检查视频状态出错: {str(e)}"
@@ -189,7 +271,7 @@ def try_fullscreen(page, iframe_locator, video_element, video_element_handle):
         logger.debug(f"请求全屏模式时出错: {str(e)}")
 
 
-def control_video_in_iframe(page, volume, fullscreen=False):
+def control_video_in_iframe(page, volume, shutdown_after=0, start_time=None, fullscreen=False):
     try:
         # 先等待页面加载完成
         page.wait_for_load_state("networkidle", timeout=15000)  # 增加超时时间
@@ -235,7 +317,7 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                 )
 
                 logger.debug("主页面视频开始播放")
-                wait_for_video_completion(page, fullscreen=fullscreen)
+                wait_for_video_completion(page, shutdown_after=shutdown_after, start_time=start_time, fullscreen=fullscreen)
                 return True
 
             return False
@@ -287,12 +369,12 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                                 if (!video.ended) video.play();
                             });
                         }
-                        """,
+                    """,
                         [video_element_handle, volume],
                     )
 
                     logger.debug("第一层iframe中的视频开始播放")
-                    wait_for_video_completion(page, iframe_locator=first_iframe_locator, fullscreen=fullscreen)
+                    wait_for_video_completion(page, iframe_locator=first_iframe_locator, shutdown_after=shutdown_after, start_time=start_time, fullscreen=fullscreen)
                     first_level_video_found = True
                     break
             except Exception as e:
@@ -366,7 +448,7 @@ def control_video_in_iframe(page, volume, fullscreen=False):
                                 try_fullscreen(page, nested_iframe_locator, video_element, video_element_handle)
                             
                             # 等待视频播放完成
-                            wait_for_video_completion(page, iframe_locator=nested_iframe_locator, fullscreen=fullscreen)
+                            wait_for_video_completion(page, iframe_locator=nested_iframe_locator, shutdown_after=shutdown_after, start_time=start_time, fullscreen=fullscreen)
                             videos_played += 1
                             break  # 找到并播放了这个iframe中的视频，继续下一个iframe
                     except Exception as e:
@@ -403,18 +485,137 @@ def wait_for_video_completion(
     shutdown_scheduled = False
     video_completed = False  # 新增标志，用于跟踪视频是否已完成
     last_check_time = time.time()  # 记录上次检查时间，用于防止卡死
+    last_countdown_time = 0  # 记录上次显示倒计时的时间
+    video_current_time = 0.0  # 存储视频当前时间
+    video_duration = 0.0  # 存储视频总时长
+    
+    # 将start_time转为列表，使其可变，便于在嵌套函数中修改
+    if start_time is None:
+        start_time_container = [time.time()]
+    else:
+        start_time_container = [start_time]
+    
+    # 处理关机确认逻辑的函数
+    def handle_shutdown_confirmation():
+        """处理关机确认交互"""
+        nonlocal shutdown_after, start_time_container, shutdown_scheduled
+        
+        # 设置关机倒计时
+        os.system(f"shutdown /s /t {SHUTDOWN_TIMEOUT_SECONDS}")
+        shutdown_scheduled = True
+        logger.info(f"系统将在{SHUTDOWN_TIMEOUT_SECONDS//60}分钟后关机")
+        
+        # 使用异步输入获取用户确认
+        shutdown_choice = async_input_with_timeout(
+            "系统将关机。请选择 (y-确认关机, c-取消关机): ",
+            timeout=SHUTDOWN_TIMEOUT_SECONDS,  # 与系统关机倒计时保持一致
+            default='y',  # 默认确认关机
+            choices=['y', 'c']
+        )
+        
+        if shutdown_choice == 'c':
+            logger.info("用户选择取消关机")
+            os.system("shutdown /a")
+            print("关机已取消！")
+            shutdown_scheduled = False
+            
+            # 用户取消了关机，询问如何继续
+            print("\n请选择:")
+            print("1 - 设置新的关机时间")
+            print("2 - 完全取消定时关机")
+            
+            timer_choice = async_input_with_timeout(
+                "请选择 (1/2): ",
+                timeout=30,
+                default='2',
+                choices=['1', '2']
+            )
+            
+            if timer_choice == '1':
+                try:
+                    new_time = async_input_with_timeout("请输入新的关机时间（分钟）: ", timeout=30, default='30')
+                    if new_time and new_time.isdigit():
+                        new_shutdown_after = int(new_time)
+                        if new_shutdown_after > 0:
+                            shutdown_after = new_shutdown_after
+                            start_time_container[0] = time.time()
+                            logger.info(f"已设置新的关机时间：{shutdown_after} 分钟后")
+                            print(f"设置成功，系统将在 {shutdown_after} 分钟后关机")
+                            return True  # 继续播放
+                    
+                    # 如果输入无效或未输入
+                    shutdown_after = 0
+                    logger.info("无效的关机时间，已取消定时关机")
+                    print("已取消定时关机功能")
+                    return True  # 继续播放
+                except Exception as e:
+                    logger.error(f"设置关机时间时出错: {str(e)}")
+                    shutdown_after = 0
+                    logger.info("设置关机时间时出错，已取消定时关机")
+                    print("已取消定时关机功能")
+                    return True  # 继续播放
+            else:  # 选择2或默认
+                # 完全取消定时关机
+                shutdown_after = 0
+                logger.info("用户选择完全取消定时关机")
+                print("已取消定时关机功能，本次运行不会再自动关机")
+                
+            # 询问是否继续播放视频
+            continue_play = async_input_with_timeout(
+                "是否继续播放视频? (y/n): ",
+                timeout=20,
+                default='y',
+                choices=['y', 'n']
+            )
+            
+            if continue_play != 'y':
+                logger.info("用户选择停止播放")
+                return False
+            
+            return True  # 继续播放
+        else:
+            # 用户确认关机或超时（默认确认）
+            logger.info("用户确认关机")
+            print(f"系统将在{SHUTDOWN_TIMEOUT_SECONDS//60}分钟后关机")
+            return False  # 停止播放
 
     def log_status(message: str) -> None:
+        nonlocal last_countdown_time  # 声明所有需要的非局部变量
+        
         iframe_info = f"iframe {iframe_index+1}" if iframe_index is not None else ""
-        if shutdown_after > 0 and start_time:
-            elapsed_minutes = (time.time() - start_time) / 60
+        # 如果是播放进度消息，增加视频剩余时间信息
+        status_message = message
+        if "播放进度" in message and video_duration > 0:
+            # 计算视频剩余时间（秒）
+            video_remaining_seconds = video_duration - video_current_time
+            # 转换为分钟:秒格式
+            video_remaining_min = int(video_remaining_seconds // 60)
+            video_remaining_sec = int(video_remaining_seconds % 60)
+            # 添加到原始消息
+            status_message = f"{message} | 视频剩余时间: {video_remaining_min}分{video_remaining_sec}秒"
+        
+        if shutdown_after > 0 and start_time_container[0]:
+            elapsed_minutes = (time.time() - start_time_container[0]) / 60
             remaining_minutes = shutdown_after - elapsed_minutes
+            
+            # 总是在状态消息中添加关机倒计时
+            status_message = f"{status_message} | 关机倒计时: {remaining_minutes:.1f}分钟"
+            
             logger.info(
-                f"视频状态 {iframe_info} | {message} | 距离关机还有 {remaining_minutes:.1f} 分钟"
+                f"视频状态 {iframe_info} | {status_message}"
             )
+            
+            # 定期在控制台显示倒计时
+            current_time = time.time()
+            if current_time - last_countdown_time >= SHUTDOWN_COUNTDOWN_INTERVAL:
+                if remaining_minutes > 0:
+                    print(f"\n[倒计时] 距离关机还有 {remaining_minutes:.1f} 分钟")
+                else:
+                    print(f"\n[倒计时] 已达到关机时间，即将开始关机流程")
+                last_countdown_time = current_time
         else:
-            logger.info(f"视频状态 {iframe_info} | {message}")
-
+            logger.info(f"视频状态 {iframe_info} | {status_message}")
+    
     while True:
         try:
             # 检查是否卡死（如果超过30秒没有成功检查视频状态）
@@ -441,31 +642,14 @@ def wait_for_video_completion(
                 return False  # 返回失败，让外层函数处理
 
             # 检查是否需要关机
-            if shutdown_after > 0 and start_time:
-                elapsed_minutes = (time.time() - start_time) / 60
+            if shutdown_after > 0:
+                elapsed_minutes = (time.time() - start_time_container[0]) / 60
                 if elapsed_minutes >= shutdown_after:
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
-                    os.system("shutdown /s /t 60")  # Windows系统，60秒后关机
-                    shutdown_scheduled = True
-                    try:
-                        # 设置超时，防止input阻塞
-                        def shutdown_after_timeout():
-                            time.sleep(30)  # 30秒后自动关机
-                            logger.info("等待输入超时，执行关机...")
-                            os.system("shutdown /s /t 0")
-                        
-                        timer = threading.Timer(30, shutdown_after_timeout)
-                        timer.daemon = True  # 设置为守护线程，这样主程序退出时它也会退出
-                        timer.start()
-                        
-                        input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
-                        
-                        # 如果用户输入了，取消定时器
-                        timer.cancel()
-                        os.system("shutdown /s /t 0")  # 立即关机
-                    except:
-                        os.system("shutdown /s /t 0")  # 出错时也立即关机
-                    return False
+                    print(f"\n[倒计时] 已达到设定的关机时间 {shutdown_after} 分钟")
+                    
+                    if handle_shutdown_confirmation() == False:
+                        return  # 停止播放
 
             # 如果视频已经标记为完成，直接返回成功
             if video_completed:
@@ -494,7 +678,7 @@ def wait_for_video_completion(
                     video_completed = True
                     return True
                 return False
-
+            
             if not success:
                 log_status(f"检查失败: {status}")
                 # 如果之前已经检测到视频接近完成，则认为是正常结束
@@ -503,11 +687,15 @@ def wait_for_video_completion(
                     video_completed = True
                     return True
                 return False
-
+            
             ended = bool(status.get("ended", False))  # type: ignore
             current_time = float(status.get("currentTime", 0.0))  # type: ignore
             duration = float(status.get("duration", 0.0))  # type: ignore
-
+            
+            # 更新视频时间变量，用于log_status函数
+            video_current_time = current_time
+            video_duration = duration
+            
             if ended:
                 log_status("播放完成")
                 # 如果是全屏模式，尝试退出全屏
@@ -529,7 +717,7 @@ def wait_for_video_completion(
                         logger.debug(f"退出全屏模式时出错: {str(e)}")
                 video_completed = True
                 return True
-
+                
             # 检查视频是否接近完成（超过95%）
             if duration > 0 and current_time > 0:
                 progress = (current_time / duration) * 100
@@ -542,21 +730,21 @@ def wait_for_video_completion(
                 stuck_count += 1
                 if stuck_count >= 3:
                     log_status("视频可能卡住了，尝试恢复播放")
-                    control_video_in_iframe(page1, 0)
+                    control_video_in_iframe(page1, 0, shutdown_after=shutdown_after, start_time=start_time_container[0])
                     stuck_count = 0
             else:
                 stuck_count = 0
-
+                
             last_time = current_time
-
+            
             if time.time() - video_start_time > timeout:
                 log_status("播放超时")
                 return False
-
+                
             if duration > 0:
                 progress = (current_time / duration) * 100
                 log_status(f"播放进度: {progress:.1f}%")
-
+                
             # 使用更短的睡眠时间，减少卡死风险
             for _ in range(5):  # 分5次睡眠，每次2秒，总共10秒
                 time.sleep(2)
@@ -564,7 +752,7 @@ def wait_for_video_completion(
                 if time.time() - video_start_time > timeout:
                     log_status("播放超时")
                     return False
-
+            
         except Exception as e:
             log_status(f"发生错误: {str(e)}")
             # 如果是全屏模式，确保退出全屏
@@ -597,16 +785,108 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
         shutdown_after: 播放多少分钟后关机，0表示不关机
         fullscreen: 是否全屏播放视频，默认为False
     """
-    start_time = time.time()
+    # 使用列表包装start_time使其可变
+    start_time_container = [time.time()]
     shutdown_scheduled = False
     browser = None
+    last_countdown_time = 0  # 记录上次显示倒计时的时间
     
+    # 如果设置了关机参数，显示初始倒计时信息
+    if shutdown_after > 0:
+        print(f"\n======== 关机倒计时 ========")
+        print(f"系统设置为播放 {shutdown_after} 分钟后关机")
+        print(f"开始计时...\n")
+    
+    # 处理关机确认逻辑的函数
+    def handle_shutdown_confirmation():
+        """处理关机确认交互"""
+        nonlocal shutdown_after, start_time_container, shutdown_scheduled
+        
+        # 设置关机倒计时
+        os.system(f"shutdown /s /t {SHUTDOWN_TIMEOUT_SECONDS}")
+        shutdown_scheduled = True
+        logger.info(f"系统将在{SHUTDOWN_TIMEOUT_SECONDS//60}分钟后关机")
+        
+        # 使用异步输入获取用户确认
+        shutdown_choice = async_input_with_timeout(
+            "系统将关机。请选择 (y-确认关机, c-取消关机): ",
+            timeout=SHUTDOWN_TIMEOUT_SECONDS,  # 与系统关机倒计时保持一致
+            default='y',  # 默认确认关机
+            choices=['y', 'c']
+        )
+        
+        if shutdown_choice == 'c':
+            logger.info("用户选择取消关机")
+            os.system("shutdown /a")
+            print("关机已取消！")
+            shutdown_scheduled = False
+            
+            # 用户取消了关机，询问如何继续
+            print("\n请选择:")
+            print("1 - 设置新的关机时间")
+            print("2 - 完全取消定时关机")
+            
+            timer_choice = async_input_with_timeout(
+                "请选择 (1/2): ",
+                timeout=30,
+                default='2',
+                choices=['1', '2']
+            )
+            
+            if timer_choice == '1':
+                try:
+                    new_time = async_input_with_timeout("请输入新的关机时间（分钟）: ", timeout=30, default='30')
+                    if new_time and new_time.isdigit():
+                        new_shutdown_after = int(new_time)
+                        if new_shutdown_after > 0:
+                            shutdown_after = new_shutdown_after
+                            start_time_container[0] = time.time()
+                            logger.info(f"已设置新的关机时间：{shutdown_after} 分钟后")
+                            print(f"设置成功，系统将在 {shutdown_after} 分钟后关机")
+                            return True  # 继续播放
+                    
+                    # 如果输入无效或未输入
+                    shutdown_after = 0
+                    logger.info("无效的关机时间，已取消定时关机")
+                    print("已取消定时关机功能")
+                    return True  # 继续播放
+                except Exception as e:
+                    logger.error(f"设置关机时间时出错: {str(e)}")
+                    shutdown_after = 0
+                    logger.info("设置关机时间时出错，已取消定时关机")
+                    print("已取消定时关机功能")
+                    return True  # 继续播放
+            else:  # 选择2或默认
+                # 完全取消定时关机
+                shutdown_after = 0
+                logger.info("用户选择完全取消定时关机")
+                print("已取消定时关机功能，本次运行不会再自动关机")
+                
+            # 询问是否继续播放视频
+            continue_play = async_input_with_timeout(
+                "是否继续播放视频? (y/n): ",
+                timeout=20,
+                default='y',
+                choices=['y', 'n']
+            )
+            
+            if continue_play != 'y':
+                logger.info("用户选择停止播放")
+                return False
+            
+            return True  # 继续播放
+        else:
+            # 用户确认关机或超时（默认确认）
+            logger.info("用户确认关机")
+            print(f"系统将在{SHUTDOWN_TIMEOUT_SECONDS//60}分钟后关机")
+            return False  # 停止播放
+            
     try:
         browser = playwright.chromium.launch(
             executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
             headless=False,
         )
-
+        
         if storage_state_path.exists():
             context = browser.new_context(storage_state=storage_state_path)
             logger.warning(f"Loaded storage state from {storage_state_path}")
@@ -647,15 +927,23 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
         while True:
             # 检查是否需要关机（主循环中的检查）
             if shutdown_after > 0:
-                elapsed_minutes = (time.time() - start_time) / 60
+                # 定期显示倒计时信息
+                current_time = time.time()
+                elapsed_minutes = (time.time() - start_time_container[0]) / 60
+                remaining_minutes = shutdown_after - elapsed_minutes
+                
+                if current_time - last_countdown_time >= SHUTDOWN_COUNTDOWN_INTERVAL:
+                    if remaining_minutes > 0:
+                        print(f"\n[倒计时] 距离关机还有 {remaining_minutes:.1f} 分钟")
+                    last_countdown_time = current_time
+                
                 if elapsed_minutes >= shutdown_after:
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
-                    os.system("shutdown /s /t 60")
-                    shutdown_scheduled = True
-                    input("系统将在60秒后关机，按回车立即关机，Ctrl+C取消关机...")
-                    os.system("shutdown /s /t 0")
-                    return
-
+                    print(f"\n[倒计时] 已达到设定的关机时间 {shutdown_after} 分钟")
+                    
+                    if handle_shutdown_confirmation() == False:
+                        return  # 停止播放
+            
             count_of_articles += 1
             # 重新获取文章列表
             articles = page1.locator(
@@ -685,16 +973,16 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
             
             # 先滚动侧边栏中的高亮项到中央
             scroll_active_item_to_center(page1)
-            
+
             # 控制视频播放
-            if control_video_in_iframe(page1, volume, fullscreen):
+            if control_video_in_iframe(page1, volume, shutdown_after, start_time_container[0], fullscreen):
                 # 等待视频播放完成，传入关机参数
                 result = wait_for_video_completion(
-                    page1, shutdown_after=shutdown_after, start_time=start_time, fullscreen=fullscreen
+                    page1, shutdown_after=shutdown_after, start_time=start_time_container[0], fullscreen=fullscreen
                 )
                 if result is False:
                     # 检查是否是因为关机而返回
-                    elapsed_minutes = (time.time() - start_time) / 60
+                    elapsed_minutes = (time.time() - start_time_container[0]) / 60
                     if elapsed_minutes >= shutdown_after:
                         # 可能是关机触发的返回
                         return
@@ -753,7 +1041,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                     # 如果没有找到返回按钮，尝试刷新页面
                     logger.debug("未找到返回按钮，尝试刷新页面")
                     page1.reload()
-                    page1.wait_for_load_state("load")
+                page1.wait_for_load_state("load")
             except Exception as e:
                 logger.debug(f"返回课程列表失败: {str(e)}")
                 # 尝试刷新页面
@@ -794,11 +1082,11 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
         print("\n" + "="*50)
         print("用户中断运行")
         if shutdown_after > 0:
-            remaining_minutes = shutdown_after - ((time.time() - start_time) / 60)
+            remaining_minutes = shutdown_after - ((time.time() - start_time_container[0]) / 60)
             print(
-                f"已播放 {(time.time() - start_time) / 60:.1f} 分钟，原计划 {shutdown_after} 分钟后关机"
+                f"已播放 {(time.time() - start_time_container[0]) / 60:.1f} 分钟，原计划 {shutdown_after} 分钟后关机"
             )
-
+            
         if shutdown_scheduled:
             print("检测到关机计划，正在取消关机...")
             cancel_result = os.system("shutdown /a")
@@ -810,7 +1098,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
             print("程序已停止。")
         print("=" * 50)
         logger.info("用户中断运行")
-
+        
     except Exception as e:
         logger.error(f"运行出错: {str(e)}")
         if shutdown_scheduled:
@@ -818,7 +1106,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
             os.system("shutdown /a")
             print("关机已取消！")
         raise
-
+        
     finally:
         if shutdown_scheduled:
             try:
@@ -826,7 +1114,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                 os.system("shutdown /a")
             except:
                 pass
-
+                
         # 安全关闭浏览器
         if browser:
             try:
