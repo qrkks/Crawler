@@ -1,11 +1,13 @@
-from datetime import datetime
-from playwright.sync_api import Playwright, sync_playwright
-from pathlib import Path
-from loguru import logger
-from decouple import config
-import time
+import os
 import random
+import shutil
+import time
+from datetime import datetime
+from pathlib import Path
 
+from decouple import config
+from loguru import logger
+from playwright.sync_api import Playwright, sync_playwright
 
 script_path = Path(__file__).parent
 logger.info((script_path, Path(__file__)))
@@ -13,28 +15,73 @@ storage_state_path = script_path / "state/accountant_state.json"
 logger.info(storage_state_path)
 
 
-def run(playwright: Playwright) -> None:
-
-    # 启动浏览器并创建上下文
-    browser = playwright.chromium.launch(
-        executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        headless=False,
+def copy_bookmarks_from_original_chrome(user_data_dir: Path) -> None:
+    """从原来的 Chrome 用户数据目录复制书签"""
+    original_chrome_data = Path(
+        os.getenv("LOCALAPPDATA", ""), "Google", "Chrome", "User Data", "Default"
     )
+    original_bookmarks = original_chrome_data / "Bookmarks"
 
-    # 检查 state.json 是否存在
-    if storage_state_path.exists():
-        # 如果 state.json 文件存在，加载存储状态
-        context = browser.new_context(storage_state=storage_state_path)
-        logger.warning(f"Loaded storage state from {storage_state_path}")
-    else:
-        context = browser.new_context()
-        logger.error(f"No storage state file found")
+    if not original_bookmarks.exists():
+        logger.warning(f"未找到原始书签文件: {original_bookmarks}")
+        return
+
+    # 确保目标目录存在
+    target_default_dir = user_data_dir / "Default"
+    target_default_dir.mkdir(parents=True, exist_ok=True)
+    target_bookmarks = target_default_dir / "Bookmarks"
+
+    try:
+        # 直接复制书签文件（覆盖已存在的）
+        shutil.copy2(original_bookmarks, target_bookmarks)
+        logger.info(f"已从原始 Chrome 复制书签到: {target_bookmarks}")
+    except Exception as e:
+        logger.error(f"复制书签时出错: {e}")
+
+
+def run(playwright: Playwright) -> None:
+    # 使用脚本目录下的独立用户数据目录，避免与正在运行的 Chrome 冲突
+    # 这样仍然可以保存密码和设置，但不会影响你正在使用的 Chrome
+    user_data_dir = script_path / "chrome_user_data"
+    user_data_dir.mkdir(exist_ok=True)
+    logger.info(f"Using isolated Chrome user data directory: {user_data_dir}")
+
+    # 从原来的 Chrome 复制书签（如果存在）
+    copy_bookmarks_from_original_chrome(user_data_dir)
+
+    # 使用 launch_persistent_context 创建独立的浏览器环境
+    # 这样可以使用已保存的密码、书签、扩展等，且不会与正在运行的 Chrome 冲突
+    try:
+        context = playwright.chromium.launch_persistent_context(
+            user_data_dir=str(user_data_dir),
+            executable_path=r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            headless=False,
+        )
+        logger.info(
+            "Browser launched successfully - passwords and settings will be saved here"
+        )
+    except Exception as e:
+        logger.error(f"Failed to launch browser: {e}")
+        logger.error("请确保关闭所有 Chrome 窗口后重试")
+        raise
 
     # 创建页面并执行后续操作
     page = context.new_page()
     page.goto(config("url"))  # type: ignore
 
-    # input('login and press enter to continue ...')
+    # 等待用户登录成功，不设置超时
+    logger.info("等待用户登录...")
+    logger.info("请在浏览器中完成登录，登录成功后脚本将自动继续...")
+    try:
+        # 等待"进入学习"链接出现，表示已登录成功
+        # timeout 设置为一个非常大的值，实现无限等待
+        page.wait_for_selector(
+            '//a[contains(text(), "进入学习")]',
+            timeout=999999999,  # 约31年，实际等同于无限等待
+        )
+        logger.info("检测到登录成功，继续执行...")
+    except Exception as e:
+        logger.error(f"等待登录时出错: {e}")
 
     courses = page.locator(
         '//a[contains(text(), "进入学习") and not(./ancestor::tr//td[contains(text(), "100%")])]'
@@ -68,7 +115,10 @@ def run(playwright: Playwright) -> None:
             time_difference_in_seconds = time_difference.total_seconds()
             logger.info(
                 f"first time obj: {first_time_obj}, last time obj: {
-                    last_time_obj}, 时间差：{time_difference}, 时间差的秒数：{time_difference_in_seconds} 秒"
+                    last_time_obj
+                }, 时间差：{time_difference}, 时间差的秒数：{
+                    time_difference_in_seconds
+                } 秒"
             )
 
             if time_difference_in_seconds <= 0:
@@ -104,8 +154,8 @@ def run(playwright: Playwright) -> None:
     input("end?")
 
     # ---------------------
+    # launch_persistent_context 返回的 context 关闭时会自动关闭浏览器
     context.close()
-    browser.close()
 
 
 with sync_playwright() as playwright:

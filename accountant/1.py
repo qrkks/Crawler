@@ -5,7 +5,7 @@ import datetime
 
 ic.configureOutput(
     prefix=lambda: f"{datetime.datetime.now()}|",
-    includeContext=True,
+    includeContext=False,
 )
 
 logger.trace("Trace message")
