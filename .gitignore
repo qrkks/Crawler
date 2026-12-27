@@ -2,6 +2,7 @@
 *.env
 state/
 db/
+chrome_user_data/
 
 # Python-generated files
 __pycache__/

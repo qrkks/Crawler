@@ -144,11 +144,8 @@ def learn_courses(context: BrowserContext) -> None:
             # 获取时间差的秒数
             time_difference_in_seconds = time_difference.total_seconds()
             logger.info(
-                f"first time obj: {first_time_obj}, last time obj: {
-                    last_time_obj
-                }, 时间差：{time_difference}, 时间差的秒数：{
-                    time_difference_in_seconds
-                } 秒"
+                f"first time obj: {first_time_obj}, last time obj: {last_time_obj}, "
+                f"时间差：{time_difference}, 时间差的秒数：{time_difference_in_seconds} 秒"
             )
 
             if time_difference_in_seconds <= 0:
