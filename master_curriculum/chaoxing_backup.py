@@ -1,8 +1,6 @@
-from playwright.sync_api import Playwright
 from pathlib import Path
 from decouple import config
 from loguru import logger
-import datetime
 import time
 from random import uniform
 import os
@@ -405,7 +403,6 @@ def wait_for_video_completion(
     video_start_time = time.time()
     last_time = 0.0
     stuck_count = 0
-    shutdown_scheduled = False
     video_completed = False  # 新增标志，用于跟踪视频是否已完成
     last_check_time = time.time()  # 记录上次检查时间，用于防止卡死
     last_countdown_time = 0  # 记录上次显示倒计时的时间
@@ -450,7 +447,7 @@ def wait_for_video_completion(
                 if remaining_minutes > 0:
                     print(f"\n[倒计时] 距离关机还有 {remaining_minutes:.1f} 分钟")
                 else:
-                    print(f"\n[倒计时] 已达到关机时间，即将开始关机流程")
+                    print("\n[倒计时] 已达到关机时间，即将开始关机流程")
                 last_countdown_time = current_time
         else:
             logger.info(f"视频状态 {iframe_info} | {status_message}")
@@ -476,7 +473,7 @@ def wait_for_video_completion(
                                 }
                             }
                         """)
-                except:
+                except BaseException:
                     pass
                 return False  # 返回失败，让外层函数处理
 
@@ -487,7 +484,6 @@ def wait_for_video_completion(
                     logger.info(f"已播放 {elapsed_minutes:.1f} 分钟，准备关机...")
                     # 设置关机倒计时
                     os.system(f"shutdown /s /t {SHUTDOWN_TIMEOUT_SECONDS}")
-                    shutdown_scheduled = True
                     
                     try:
                         # 创建一个事件对象，用于控制监听线程
@@ -532,7 +528,7 @@ def wait_for_video_completion(
                             # 如果循环正常结束（没有中断），且未取消关机
                             if not shutdown_event.is_set():
                                 logger.info("用户未做选择，继续关机流程")
-                                print(f"未收到输入，系统将继续关机流程，将在剩余时间后关机")
+                                print("未收到输入，系统将继续关机流程，将在剩余时间后关机")
                         
                         # 启动监听线程
                         listener_thread = threading.Thread(target=input_listener)
@@ -547,7 +543,6 @@ def wait_for_video_completion(
                         
                         # 如果用户取消了关机，询问用户如何继续
                         if shutdown_cancel[0]:
-                            shutdown_scheduled = False
                             print("\n关机已取消！请选择如何继续：")
                             print("1 - 重置计时器（从现在开始重新计算关机时间）")
                             print("2 - 保持原计时（使用原来的关机时间继续计时）")
@@ -586,7 +581,6 @@ def wait_for_video_completion(
                         # 出错时取消关机
                         os.system("shutdown /a")
                         logger.info("由于错误，已取消关机")
-                        shutdown_scheduled = False
                     return False
             
             # 如果视频已经标记为完成，直接返回成功
@@ -707,7 +701,7 @@ def wait_for_video_completion(
                             }
                         }
                     """)
-                except:
+                except BaseException:
                     pass
             return False
 
@@ -731,9 +725,9 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
     
     # 如果设置了关机参数，显示初始倒计时信息
     if shutdown_after > 0:
-        print(f"\n======== 关机倒计时 ========")
+        print("\n======== 关机倒计时 ========")
         print(f"系统设置为播放 {shutdown_after} 分钟后关机")
-        print(f"开始计时...\n")
+        print("开始计时...\n")
     
     try:
         browser = playwright.chromium.launch(
@@ -840,7 +834,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
                         # 如果循环正常结束（没有中断），且未取消关机
                         if not shutdown_event.is_set():
                             logger.info("用户未做选择，继续关机流程")
-                            print(f"未收到输入，系统将继续关机流程，将在剩余时间后关机")
+                            print("未收到输入，系统将继续关机流程，将在剩余时间后关机")
                     
                     # 启动监听线程
                     listener_thread = threading.Thread(target=input_listener)
@@ -1057,7 +1051,7 @@ def run(playwright, subject: str, volume: float = 1, shutdown_after: int = 0, fu
             try:
                 logger.info("最终检查：确保取消关机...")
                 os.system("shutdown /a")
-            except:
+            except BaseException:
                 pass
                 
         # 安全关闭浏览器
@@ -1119,8 +1113,6 @@ def main():
     主函数，用于命令行调用
     """
     import argparse
-    import sys
-    from playwright.sync_api import sync_playwright
     
     # 创建命令行参数解析器
     parser = argparse.ArgumentParser(description='超星学习通自动播放视频')

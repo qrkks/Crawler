@@ -1,5 +1,4 @@
-from playwright.sync_api import Playwright, sync_playwright, expect
-from _log.log_config import setup_logging
+from playwright.sync_api import Playwright
 from decouple import config
 from pathlib import Path
 import time

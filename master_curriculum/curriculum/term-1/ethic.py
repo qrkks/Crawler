@@ -1,4 +1,4 @@
-from playwright.sync_api import Playwright, sync_playwright, expect
+from playwright.sync_api import Playwright, sync_playwright
 import sys
 import os
 
@@ -35,7 +35,7 @@ def run(playwright: Playwright) -> None:
         context = browser.new_context()
         context.storage_state(path="yuketang_state.json")
         logger.debug(
-            f"No storage state file found, creating new context and saving state."
+            "No storage state file found, creating new context and saving state."
         )
 
     # 创建页面并执行后续操作

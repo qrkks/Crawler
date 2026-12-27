@@ -1,4 +1,4 @@
-from playwright.sync_api import Playwright, sync_playwright
+from playwright.sync_api import Playwright
 from pathlib import Path
 from loguru import logger
 from decouple import config
@@ -32,7 +32,7 @@ def run(playwright: Playwright, volume: float = 0.001) -> None:
         else:
             context = browser.new_context()
             storage_state_path.parent.mkdir(parents=True, exist_ok=True)
-            logger.debug(f"No storage state file found")
+            logger.debug("No storage state file found")
 
         # 创建页面并执行后续操作
         page = context.new_page()

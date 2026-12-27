@@ -28,7 +28,7 @@ def run(playwright: Playwright) -> None:
     else:
         context = browser.new_context()
         # context.storage_state(path="zhihuishu_state.json")
-        logger.debug(f"No storage state file found")
+        logger.debug("No storage state file found")
 
     # 创建页面并执行后续操作
     page = context.new_page()
