@@ -9,6 +9,7 @@ from pathlib import Path
 from decouple import config
 from loguru import logger
 from playwright.sync_api import BrowserContext, Playwright, sync_playwright
+from playwright.sync_api import Error as PlaywrightError
 from wakepy import keep
 
 script_path = Path(__file__).parent
@@ -37,7 +38,7 @@ def copy_bookmarks_from_original_chrome(user_data_dir: Path) -> None:
         # 直接复制书签文件（覆盖已存在的）
         shutil.copy2(original_bookmarks, target_bookmarks)
         logger.info(f"已从原始 Chrome 复制书签到: {target_bookmarks}")
-    except Exception as e:
+    except OSError as e:
         logger.error(f"复制书签时出错: {e}")
 
 
@@ -109,7 +110,7 @@ def learn_courses(context: BrowserContext) -> None:
             timeout=999999999,  # 约31年，实际等同于无限等待
         )
         logger.info("检测到登录成功，继续执行...")
-    except Exception as e:
+    except PlaywrightError as e:
         logger.error(f"等待登录时出错: {e}")
 
     courses = page.locator(
@@ -172,7 +173,7 @@ def learn_courses(context: BrowserContext) -> None:
             time.sleep(time_difference_in_seconds)
             try:
                 page1.get_by_role("link", name="安全退出 如果您使用的不是IE").click()
-            except Exception as e:
+            except PlaywrightError as e:
                 logger.error(f"点击 '安全退出 如果您使用的不是IE' 时出错: {e}")
             time.sleep(random.uniform(3, 5))
             page1.once("dialog", lambda dialog: dialog.accept())
